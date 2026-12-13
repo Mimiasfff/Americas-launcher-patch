@@ -122,16 +122,24 @@ sealed partial class Patcher
         Border(g,-1,94,W+2,28,"D776A3");
         using var nav = Face(13,true);
         using var dark = new SolidBrush(berry);
-        g.DrawString("Mimi's Patcher   »   GTA VI   »   Discord & saves",nav,dark,16,99);
         g.DrawString("F1  source   |   v3.2.1",nav,dark,491,99);
-        Group(g,136,130,false,"Launcher files");
-        Group(g,278,116,true,"Customise Discord status");
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.DrawImage(kitty,new Rectangle(21,168,96,96));
-        g.DrawImage(angel,new Rectangle(31,312,79,79));
-        g.PixelOffsetMode = PixelOffsetMode.Default;
-        Group(g,406,122,false,"GTA VI saves");
+        if (page == 0)
+        {
+            Group(g,136,130,false,"Launcher files");
+            Group(g,278,116,true,"Customise Discord status");
+            Picture(g,kitty,21,168,96);
+            Picture(g,angel,31,312,79);
+            Group(g,406,122,false,"GTA VI saves");
+        }
+        else if (page == 1)
+        {
+            Group(g,136,172,false,"Play GTA VI");
+            Group(g,320,208,true,"Before you play");
+            Picture(g,kitty,21,168,96);
+            Picture(g,angel,31,358,79);
+        }
+        else Group(g,136,392,false,"Activity log");
         g.FillRectangle(Brushes.White,18,540,604,43);
         Border(g,18,540,604,43,"85BCDA");
         Heart(g,30,555,2);
@@ -139,37 +147,108 @@ sealed partial class Patcher
         g.Restore(state);
     }
 
-    Label Line(string text, int x, int y, int w, int h, int size = 13, bool bold = false)
+    static void Picture(Graphics g, Image image, int x, int y, int size)
+    {
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.DrawImage(image,new Rectangle(x,y,size,size));
+        g.PixelOffsetMode = PixelOffsetMode.Default;
+    }
+
+    Label Line(string text, int x, int y, int w, int h, int size = 13, bool bold = false) => Line(Controls,text,x,y,w,h,size,bold);
+
+    static Label Line(Control.ControlCollection to, string text, int x, int y, int w, int h, int size = 13, bool bold = false)
     {
         var label = new Label { Bounds = new Rectangle(x,y,w,h), Text = text, UseMnemonic = false, BackColor = Color.White,
             ForeColor = ink, Font = Face(size,bold), TextAlign = ContentAlignment.MiddleLeft };
-        Controls.Add(label);
+        to.Add(label);
         return label;
     }
 
-    TextBox Field(string text, string name, int y)
+    TextBox Field(string text, string name, int y) => Field(Controls,text,name,195,y,304);
+
+    static TextBox Field(Control.ControlCollection to, string text, string name, int x, int y, int w)
     {
-        var panel = new Panel { Bounds = new Rectangle(195,y,304,31), BackColor = Color.White };
+        var panel = new Panel { Bounds = new Rectangle(x,y,w,31), BackColor = Color.White };
         panel.Paint += (_,e) => Border(e.Graphics,0,0,panel.Width,panel.Height,"8DAFC8");
-        var field = new TextBox { Bounds = new Rectangle(6,7,292,22), BorderStyle = BorderStyle.None,
+        var field = new TextBox { Bounds = new Rectangle(6,7,w-12,22), BorderStyle = BorderStyle.None,
             Font = Face(13), BackColor = Color.White, ForeColor = ink, Text = text, AccessibleName = name };
         panel.Controls.Add(field);
-        Controls.Add(panel);
+        to.Add(panel);
         return field;
     }
 
-    Button ActionButton(string caption, int x, int y, int w, int h, bool pink = false)
+    Button ActionButton(string caption, int x, int y, int w, int h, bool pink = false) => ActionButton(Controls,caption,x,y,w,h,pink);
+
+    static Button ActionButton(Control.ControlCollection to, string caption, int x, int y, int w, int h, bool pink = false)
     {
         var button = new GlassButton(pink) { Text = caption, Bounds = new Rectangle(x,y,w,h),
             Font = Face(h>40 ? 16 : 13,true), Cursor = Cursors.Hand };
-        Controls.Add(button);
+        to.Add(button);
         return button;
+    }
+
+    sealed class TabButton : Button
+    {
+        bool active, over;
+        public bool Active
+        {
+            get => active;
+            set { active = value; AccessibleDescription = value ? "Current page" : null; Invalidate(); }
+        }
+
+        public TabButton()
+        {
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            DoubleBuffered = true;
+            Cursor = Cursors.Hand;
+            MouseEnter += (_,_) => { over=true; Invalidate(); };
+            MouseLeave += (_,_) => { over=false; Invalidate(); };
+        }
+
+        protected override void OnPaint(PaintEventArgs pe)
+        {
+            var g = pe.Graphics;
+            float f = Height / 26f;
+            Glass(g, Rectangle.Round(new RectangleF(0,-f,Width,28*f)), true);
+            var r = ClientRectangle;
+            if (active)
+            {
+                var pill = Rectangle.Round(new RectangleF(0,3*f,Width,Height-6*f));
+                Fade(g,pill,"FFFFFF","FFE4EF");
+                Border(g,pill.X,pill.Y,pill.Width,pill.Height,"D776A3");
+            }
+            else if (over)
+            {
+                using var tint = new SolidBrush(Color.FromArgb(70,Color.White));
+                g.FillRectangle(tint,r);
+            }
+            var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
+            r.Offset(0,1);
+            TextRenderer.DrawText(g,Text,Font,r,Color.White,flags);
+            r.Offset(0,-1);
+            TextRenderer.DrawText(g,Text,Font,r,active ? berry : C("B03A6E"),flags);
+            if (over && !active)
+            {
+                var size = TextRenderer.MeasureText(Text,Font);
+                using var line = new Pen(C("B03A6E"));
+                int y = (Height + size.Height) / 2 - 1;
+                g.DrawLine(line,(Width-size.Width)/2+3,y,(Width+size.Width)/2-4,y);
+            }
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-3,-4));
+        }
     }
 
     sealed class GlassButton : Button
     {
-        readonly bool pink;
+        bool pink;
         bool over, pressing;
+        public bool Pink
+        {
+            get => pink;
+            set { pink = value; Invalidate(); }
+        }
+
         public GlassButton(bool pink)
         {
             this.pink = pink;

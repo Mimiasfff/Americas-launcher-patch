@@ -477,7 +477,7 @@ public partial class MainWindow : Window
     }
 
     private string ConsoleModeFor(RunnerProfile profile) =>
-        IsVodka(profile) ? CommandLineConsoleFor(profile) ?? (_config.ConsoleMode.GetValueOrDefault("vodka") == "x" ? "x" : "s") : "off";
+        CommandLineConsoleFor(profile) ?? (IsVodka(profile) ? (_config.ConsoleMode.GetValueOrDefault("vodka") == "x" ? "x" : "s") : "off");
 
     private RadioButton? _titleNav;
 
@@ -2843,7 +2843,7 @@ public partial class MainWindow : Window
 
     private bool ConfirmBeforeLaunch()
     {
-        if (!_config.ShowPreLaunchTips) return true;
+        if (!_config.ShowPreLaunchTips || _argGameStarted) return true;
 
         var tips =
             "Before the game starts:\n\n" +
@@ -2888,7 +2888,9 @@ public partial class MainWindow : Window
         return start;
     }
 
-    private async void Launch_Click(object sender, RoutedEventArgs e)
+    private async void Launch_Click(object sender, RoutedEventArgs e) => await LaunchSelectedAsync();
+
+    private async Task LaunchSelectedAsync()
     {
         if (_launchCts != null)
         {

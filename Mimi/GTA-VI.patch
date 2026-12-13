@@ -20,6 +20,34 @@ index 1607bc6..e658b7a 100644
              if (PlayTimeStop(playKey) is { } played) CnfLog(played);
              if (gameCode is { } ended) ShowRunProblem(diagnosis.Finish(ended), CnfLog);
              LoadCnfSettings();
+diff --git a/src/AmericasLauncher/MainWindow.CommandLine.cs b/src/AmericasLauncher/MainWindow.CommandLine.cs
+index 9c8edb5..0002618 100644
+--- a/src/AmericasLauncher/MainWindow.CommandLine.cs
++++ b/src/AmericasLauncher/MainWindow.CommandLine.cs
+@@ -44,7 +44,7 @@ public partial class MainWindow
+         _ => null
+     };
+ 
+-    private void PlayFromCommandLine()
++    private async void PlayFromCommandLine()
+     {
+         var id = _argPlay!;
+         Log($"Started with --play {id}" + (_argConsole != null ? $" --console {_argConsole}" : "") + (_argExitOnClose ? " --exit-on-close" : "") + ".");
+@@ -90,12 +90,12 @@ public partial class MainWindow
+             return;
+         }
+         _argGameStarted = true;
+-        Launch_Click(this, new RoutedEventArgs());
++        await LaunchSelectedAsync();
+         if (_launchCts == null) _argGameStarted = false;
+     }
+ 
+     private string? CommandLineConsoleFor(RunnerProfile profile) =>
+-        _argGameStarted && _argConsole != null && IsVodka(profile) ? _argConsole : null;
++        _argGameStarted && _argConsole != null && profile.SupportsConsole ? _argConsole : null;
+ 
+     private void CommandLineProblem(string message)
+     {
 diff --git a/src/AmericasLauncher/MainWindow.ReVIctory.cs b/src/AmericasLauncher/MainWindow.ReVIctory.cs
 index c4594fe..0822935 100644
 --- a/src/AmericasLauncher/MainWindow.ReVIctory.cs
@@ -68,7 +96,7 @@ index 3f66735..d56ac5f 100644
                                  </Border>
                                  </StackPanel>
 diff --git a/src/AmericasLauncher/MainWindow.xaml.cs b/src/AmericasLauncher/MainWindow.xaml.cs
-index c745ea1..0b9e8b1 100644
+index c745ea1..e891400 100644
 --- a/src/AmericasLauncher/MainWindow.xaml.cs
 +++ b/src/AmericasLauncher/MainWindow.xaml.cs
 @@ -89,7 +89,6 @@ public partial class MainWindow : Window
@@ -90,6 +118,15 @@ index c745ea1..0b9e8b1 100644
          DiscordRpcService.SetEnabled(_config.DiscordRpcEnabled);
          ReviewBeforeBuildToggle.IsChecked = _config.ReviewBeforeBuild;
          ApplyReviewBeforeBuild();
+@@ -480,7 +477,7 @@ public partial class MainWindow : Window
+     }
+ 
+     private string ConsoleModeFor(RunnerProfile profile) =>
+-        IsVodka(profile) ? CommandLineConsoleFor(profile) ?? (_config.ConsoleMode.GetValueOrDefault("vodka") == "x" ? "x" : "s") : "off";
++        CommandLineConsoleFor(profile) ?? (IsVodka(profile) ? (_config.ConsoleMode.GetValueOrDefault("vodka") == "x" ? "x" : "s") : "off");
+ 
+     private RadioButton? _titleNav;
+ 
 @@ -930,7 +927,7 @@ public partial class MainWindow : Window
          _nvidiaCts = cts;
          _nvidiaRunning = true;
@@ -155,7 +192,27 @@ index c745ea1..0b9e8b1 100644
      {
          if (string.Equals(profile.Id, "nvidia", StringComparison.OrdinalIgnoreCase))
              return "Darner";
-@@ -2964,8 +2944,8 @@ public partial class MainWindow : Window
+@@ -2863,7 +2843,7 @@ public partial class MainWindow : Window
+ 
+     private bool ConfirmBeforeLaunch()
+     {
+-        if (!_config.ShowPreLaunchTips) return true;
++        if (!_config.ShowPreLaunchTips || _argGameStarted) return true;
+ 
+         var tips =
+             "Before the game starts:\n\n" +
+@@ -2908,7 +2888,9 @@ public partial class MainWindow : Window
+         return start;
+     }
+ 
+-    private async void Launch_Click(object sender, RoutedEventArgs e)
++    private async void Launch_Click(object sender, RoutedEventArgs e) => await LaunchSelectedAsync();
++
++    private async Task LaunchSelectedAsync()
+     {
+         if (_launchCts != null)
+         {
+@@ -2964,8 +2946,8 @@ public partial class MainWindow : Window
          HideRunProblem();
          _launchCts = cts;
          _launchProfile = profile;
@@ -168,10 +225,10 @@ index c745ea1..0b9e8b1 100644
          try
 diff --git a/src/AmericasLauncher/Services/DiscordMessage.cs b/src/AmericasLauncher/Services/DiscordMessage.cs
 new file mode 100644
-index 0000000..dbc8beb
+index 0000000..3fb105e
 --- /dev/null
 +++ b/src/AmericasLauncher/Services/DiscordMessage.cs
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,68 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +using System.IO;
 +using System.Text;
@@ -192,21 +249,22 @@ index 0000000..dbc8beb
 +        return text;
 +    }
 +
-+    public static string Load(string? file = null)
++    public static string Load(string? file = null) => Read(file ?? Location, Validate);
++
++    public static void Save(string text, string? file = null) => Write(file ?? Location, Validate(text));
++
++    internal static string Read(string file, Func<string, string> validate)
 +    {
 +        try
 +        {
-+            file ??= Location;
 +            if (!File.Exists(file) || new FileInfo(file).Length > 512) return "";
-+            return Validate(File.ReadAllText(file));
++            return validate(File.ReadAllText(file));
 +        }
 +        catch { return ""; }
 +    }
 +
-+    public static void Save(string text, string? file = null)
++    internal static void Write(string file, string text)
 +    {
-+        text = Validate(text);
-+        file ??= Location;
 +        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
 +        string stage = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
 +        try
@@ -217,11 +275,33 @@ index 0000000..dbc8beb
 +        finally { File.Delete(stage); }
 +    }
 +}
++
++internal static class DiscordImage
++{
++    public const int MaxLength = 128;
++
++    public static string Location => Path.Combine(Path.GetDirectoryName(DiscordMessage.Location)!, "Mimi-Discord-Image.txt");
++
++    public static string Validate(string link)
++    {
++        link = link.Trim();
++        if (link.Length == 0) return link;
++        if (link.Length > MaxLength || link.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))
++            || !Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
++            || uri.Host.Length == 0 || uri.UserInfo.Length > 0)
++            throw new ArgumentException($"Use a direct https:// link to the PNG, up to {MaxLength} characters.");
++        return link;
++    }
++
++    public static string Load(string? file = null) => DiscordMessage.Read(file ?? Location, Validate);
++
++    public static void Save(string link, string? file = null) => DiscordMessage.Write(file ?? Location, Validate(link));
++}
 diff --git a/src/AmericasLauncher/Services/DiscordRpcService.cs b/src/AmericasLauncher/Services/DiscordRpcService.cs
-index daf9ae3..83f8460 100644
+index daf9ae3..d3071b1 100644
 --- a/src/AmericasLauncher/Services/DiscordRpcService.cs
 +++ b/src/AmericasLauncher/Services/DiscordRpcService.cs
-@@ -1,138 +1,93 @@
+@@ -1,138 +1,94 @@
  // SPDX-License-Identifier: GPL-2.0-only
  using DiscordRPC;
 +using DiscordRPC.IO;
@@ -335,7 +415,7 @@ index daf9ae3..83f8460 100644
 -        {
 -            try { _client?.Dispose(); } catch { }
 -            _client = null;
-+                _client = new DiscordRpcClient(AppId, client: new GameActivityPipe(new ManagedNamedPipeClient(), DiscordMessage.Load()));
++                _client = new DiscordRpcClient(AppId, client: new GameActivityPipe(new ManagedNamedPipeClient(), DiscordMessage.Load(), DiscordImage.Load()));
 +                if (!_client.Initialize()) { Disconnect(); return; }
 +            }
 +            _client.SetPresence(new RichPresence { Timestamps = _started });
@@ -357,7 +437,7 @@ index daf9ae3..83f8460 100644
 +}
  
 -        var presence = new RichPresence
-+internal sealed class GameActivityPipe(INamedPipeClient inner, string message = "") : INamedPipeClient
++internal sealed class GameActivityPipe(INamedPipeClient inner, string message = "", string image = "") : INamedPipeClient
 +{
 +    public ILogger Logger { get => inner.Logger; set => inner.Logger = value; }
 +    public bool IsConnected => inner.IsConnected;
@@ -396,6 +476,7 @@ index daf9ae3..83f8460 100644
 +                ["timestamps"] = activity["timestamps"]?.DeepClone()
 +            };
 +            if (message.Length > 0) args["activity"]!["details"] = message;
++            if (image.Length > 0) args["activity"]!["assets"] = new JsonObject { ["large_image"] = image, ["large_text"] = "GTA VI" };
 +            frame.Message = packet.ToJsonString();
          }
 -

@@ -45,7 +45,7 @@ public static class DiscordRpcService
         {
             if (_client == null)
             {
-                _client = new DiscordRpcClient(AppId, client: new GameActivityPipe(new ManagedNamedPipeClient(), DiscordMessage.Load()));
+                _client = new DiscordRpcClient(AppId, client: new GameActivityPipe(new ManagedNamedPipeClient(), DiscordMessage.Load(), DiscordImage.Load()));
                 if (!_client.Initialize()) { Disconnect(); return; }
             }
             _client.SetPresence(new RichPresence { Timestamps = _started });
@@ -63,7 +63,7 @@ public static class DiscordRpcService
     }
 }
 
-internal sealed class GameActivityPipe(INamedPipeClient inner, string message = "") : INamedPipeClient
+internal sealed class GameActivityPipe(INamedPipeClient inner, string message = "", string image = "") : INamedPipeClient
 {
     public ILogger Logger { get => inner.Logger; set => inner.Logger = value; }
     public bool IsConnected => inner.IsConnected;
@@ -86,6 +86,7 @@ internal sealed class GameActivityPipe(INamedPipeClient inner, string message = 
                 ["timestamps"] = activity["timestamps"]?.DeepClone()
             };
             if (message.Length > 0) args["activity"]!["details"] = message;
+            if (image.Length > 0) args["activity"]!["assets"] = new JsonObject { ["large_image"] = image, ["large_text"] = "GTA VI" };
             frame.Message = packet.ToJsonString();
         }
         return inner.WriteFrame(frame);

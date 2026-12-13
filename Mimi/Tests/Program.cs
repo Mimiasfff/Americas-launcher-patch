@@ -6,22 +6,30 @@ using DiscordRPC.IO;
 using DiscordRPC.Logging;
 
 SaveChecks.Run();
+RunnerChecks.Run();
+PictureChecks.Run();
 var sample = Path.Combine(Path.GetTempPath(), "Mimi-test-" + Guid.NewGuid().ToString("N") + ".txt");
+var pictureFile = Path.Combine(Path.GetTempPath(), "Mimi-test-" + Guid.NewGuid().ToString("N") + ".txt");
+const string vice = "https://i.example.com/vice.png";
 try
 {
-    foreach (var text in new[] { "Driving around Vice City 🌴", "" })
+    foreach (var (text, image) in new[] { ("Driving around Vice City 🌴", ""), ("", ""), ("", vice), ("Sunset drive", vice) })
     {
         DiscordMessage.Save(text, sample);
+        DiscordImage.Save(image, pictureFile);
         var message = DiscordMessage.Load(sample);
-        if (message != text) throw new Exception("Message round trip");
+        var picture = DiscordImage.Load(pictureFile);
+        if (message != text || picture != image) throw new Exception("Message round trip");
         var wire = new FakePipe();
-        using var client = new DiscordRpcClient("1579582139551326421", client: new GameActivityPipe(wire, message));
+        using var client = new DiscordRpcClient("1579582139551326421", client: new GameActivityPipe(wire, message, picture));
         if (!client.Initialize()) throw new Exception("Init failed");
         client.SetPresence(new RichPresence { Timestamps = Timestamps.Now });
         var first = wire.Next();
         if (first?["name"]?.ToString() != "GTA VI" || first?["type"]?.ToString() != "0"
-            || first?["timestamps"]?["start"] == null || first?.AsObject().Count != (text == "" ? 3 : 4)
-            || (first?["details"]?.ToString() ?? "") != text)
+            || first?["timestamps"]?["start"] == null || first?.AsObject().Count != 3 + (text == "" ? 0 : 1) + (image == "" ? 0 : 1)
+            || (first?["details"]?.ToString() ?? "") != text
+            || (first?["assets"]?["large_image"]?.ToString() ?? "") != image
+            || (image != "" && (first?["assets"]?["large_text"]?.ToString() != "GTA VI" || first?["assets"]?.AsObject().Count != 2)))
             throw new Exception("Unexpected Discord activity");
         client.ClearPresence();
         if (wire.Next() != null) throw new Exception("Presence not cleared");
@@ -31,9 +39,19 @@ try
         try { DiscordMessage.Save(bad, sample); throw new Exception("Invalid message accepted"); }
         catch (ArgumentException) { }
     }
+    foreach (string bad in new[] { "http://i.example.com/vice.png", "ftp://i.example.com/vice.png", @"C:\Pictures\vice.png", "https://",
+        "https://user:pass@i.example.com/vice.png", "https://i.example.com/vice city.png", "https://i.example.com/" + new string('a', 103) + ".png", "/vice.png" })
+    {
+        try { DiscordImage.Save(bad, pictureFile); throw new Exception("Invalid picture link accepted: " + bad); }
+        catch (ArgumentException) { }
+    }
+    DiscordImage.Save("https://i.example.com/" + new string('a', 102) + ".png", pictureFile);
+    if (DiscordImage.Load(pictureFile).Length != DiscordImage.MaxLength) throw new Exception("Longest link refused");
+    File.WriteAllText(pictureFile, "http://i.example.com/vice.png");
+    if (DiscordImage.Load(pictureFile) != "") throw new Exception("Tampered picture link used");
 }
-finally { File.Delete(sample); }
-Console.WriteLine("PASS: title, timer, optional message, reset, explicit clear and validation.");
+finally { File.Delete(sample); File.Delete(pictureFile); }
+Console.WriteLine("PASS: title, timer, optional message, optional picture, reset, explicit clear and validation.");
 
 sealed class FakePipe : INamedPipeClient
 {

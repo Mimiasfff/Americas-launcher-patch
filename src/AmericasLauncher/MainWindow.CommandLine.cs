@@ -44,7 +44,7 @@ public partial class MainWindow
         _ => null
     };
 
-    private void PlayFromCommandLine()
+    private async void PlayFromCommandLine()
     {
         var id = _argPlay!;
         Log($"Started with --play {id}" + (_argConsole != null ? $" --console {_argConsole}" : "") + (_argExitOnClose ? " --exit-on-close" : "") + ".");
@@ -90,12 +90,12 @@ public partial class MainWindow
             return;
         }
         _argGameStarted = true;
-        Launch_Click(this, new RoutedEventArgs());
+        await LaunchSelectedAsync();
         if (_launchCts == null) _argGameStarted = false;
     }
 
     private string? CommandLineConsoleFor(RunnerProfile profile) =>
-        _argGameStarted && _argConsole != null && IsVodka(profile) ? _argConsole : null;
+        _argGameStarted && _argConsole != null && profile.SupportsConsole ? _argConsole : null;
 
     private void CommandLineProblem(string message)
     {

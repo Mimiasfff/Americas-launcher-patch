@@ -53,8 +53,9 @@ sealed partial class Patcher
             if(dialog.ShowDialog(this)!=DialogResult.OK)return;
             string folder;
             try { folder=GameSaves.SavesFolder(dialog.SelectedPath); }
-            catch (Exception e) { result.Text = e.Message; return; }
+            catch (Exception e) { Fail(e); return; }
             Add("Custom "+ (runners.Items.Count+1),folder);
+            Log("Added saves folder "+folder);
             runners.SelectedItem = runners.Items.Cast<SaveHome>().FirstOrDefault(x=>string.Equals(x.Folder,folder,StringComparison.OrdinalIgnoreCase));
         };
         exportSave.Click += async (_,_)=>await Transfer(false);
@@ -85,9 +86,11 @@ sealed partial class Patcher
         tip.SetToolTip(runners,home.Folder);
         saveInfo.Text = "Reading slots…";
         string description;
+        bool failed = false;
         try { description = Describe(await Task.Run(()=>GameSaves.Inspect(home.Folder,false))); }
-        catch (Exception e) { description=e.Message; }
+        catch (Exception e) { description=e.Message; failed=true; }
         if (id!=scanId || IsDisposed) return;
+        Log($"{home.Label} saves · {description}", failed ? "Error" : null);
         saveInfo.Text=description;
         tip.SetToolTip(saveInfo,description+"\n"+home.Folder);
     }
@@ -110,14 +113,20 @@ sealed partial class Patcher
             menu.Items.Add(new ToolStripSeparator());
             if(items.Length>0) menu.Items.Add("Open backup folder",null,(_,_)=>{
                 try { Process.Start(new ProcessStartInfo(history){UseShellExecute=true}); }
-                catch(Exception e){result.Text=e.Message;}
+                catch(Exception e){Fail(e);}
             });
             menu.Items.Add("Import ZIP…",null,async (_,_)=>await Transfer(true,useZip:true));
             menu.Items.Add("Export ZIP…",null,async (_,_)=>await Transfer(false,useZip:true));
             menu.Closed += (_,_) => BeginInvoke(new Action(menu.Dispose));
             menu.Show(undoSave,0,undoSave.Height);
         }
-        catch(Exception e){result.Text=e.Message;}
+        catch(Exception e){Fail(e);}
+    }
+
+    static string Listing(IReadOnlyList<string> items)
+    {
+        var shown = items.Take(4).Select(x => "  · " + x);
+        return string.Join("\n", items.Count > 4 ? shown.Append($"  · and {items.Count-4} more") : shown);
     }
 
     async Task Transfer(bool importing,string? backup=null,bool useZip=false)
@@ -141,9 +150,9 @@ sealed partial class Patcher
                     if(folder.ShowDialog(this)!=DialogResult.OK)return;
                     string selection=folder.SelectedPath;
                     Patch.RequireClosed();
-                    result.Text="Exporting and verifying the saves folder…";
+                    Status("Exporting and verifying the saves folder…");
                     string exported=await Task.Run(()=>GameSaves.ExportFolder(current,selection));
-                    result.Text="Exported to "+exported;
+                    Status("Exported to "+exported);
                     tip.SetToolTip(result,exported);
                     if (MessageBox.Show(this,$"Exported {current.Info.Slots.Count} story slot(s) to\n{exported}\n\nOpen the saves folder?",
                         "Export complete",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes)
@@ -155,10 +164,11 @@ sealed partial class Patcher
                     Filter="GTA VI save ZIP|*.zip",DefaultExt="zip", AddExtension=true,OverwritePrompt=false };
                 if(output.ShowDialog(this)!=DialogResult.OK)return;
                 Patch.RequireClosed();
-                result.Text="Exporting and verifying story slots…";
+                Status("Exporting and verifying story slots…");
                 string dest=output.FileName;
                 await Task.Run(()=>GameSaves.Export(current,dest));
-                result.Text="Exported "+current.Info.Slots.Count+" story slot(s) to "+Path.GetFileName(dest);
+                Status("Exported "+current.Info.Slots.Count+" story slot(s) to "+Path.GetFileName(dest));
+                Log("ZIP saved to "+dest);
                 return;
             }
 
@@ -178,9 +188,12 @@ sealed partial class Patcher
                 if(picker.ShowDialog(this)!=DialogResult.OK)return;
                 path=picker.FileName;
             }
-            result.Text="Checking the save before import…";
-            using var zip=useZip ? await Task.Run(()=>GameSaves.OpenZip(path)) : null;
-            var incoming=zip?.Save ?? await Task.Run(()=>restoreBackup ? GameSaves.Inspect(path,false) : GameSaves.ImportFolder(path,current.Folder));
+            Status("Checking the save before import…");
+            Log("Selected "+path);
+            using var imported=restoreBackup ? null : await Task.Run(()=>useZip ? GameSaves.OpenZip(path) : GameSaves.ImportFolder(path,current.Folder));
+            var incoming=imported?.Save ?? await Task.Run(()=>GameSaves.Inspect(path,false));
+            var skipped=imported?.Skipped ?? [];
+            foreach (var item in skipped) Log(item+" is not part of a GTA VI save and will not be imported.","Skipped");
             string explanation;
             if (restoreBackup) explanation="Restore this entire backup, including profile and settings?";
             else
@@ -190,18 +203,21 @@ sealed partial class Patcher
                 explanation = overlap.Length==0 ? "Add these story slots?" : "Replace matching slots?\n"+which;
                 explanation+="\nOther slots, settings and profile files will stay unchanged.";
             }
+            if (skipped.Count>0)
+                explanation+=$"\n\nIgnoring {skipped.Count} unrelated {(skipped.Count==1?"item":"items")}. {(skipped.Count==1?"It":"They")} will not be imported:\n{Listing(skipped)}";
             string prompt=$"From\n{path}\n\nTo {home.Label}\n{home.Folder}\n\nCurrent   {Describe(current)}\nIncoming   {Describe(incoming)}\n\n{explanation}\n\nYour current saves will be backed up first.";
             var answer=MessageBox.Show(this,prompt,restoreBackup?"Restore save backup":"Import GTA VI save",
                 MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2);
-            if(answer!=DialogResult.Yes){result.Text="Cancelled. No saves changed.";return;}
-            result.Text="Backing up saves and applying the change…";
+            if(answer!=DialogResult.Yes){Status("Cancelled. No saves changed.");return;}
+            Status("Backing up saves and applying the change…");
             var saved=await Task.Run(()=>GameSaves.Install(current,incoming,restoreBackup,Patch.RequireClosed));
-            result.Text=$"{(restoreBackup?"Restored":"Imported")} for {home.Label}. Your previous saves are under Backups.";
+            Status($"{(restoreBackup?"Restored":"Imported")} for {home.Label}. Your previous saves are under Backups.");
+            Log("Previous saves backed up to "+saved);
             tip.SetToolTip(result,saved);
         }
         catch(Exception e)
         {
-            result.Text=e.Message;
+            Fail(e);
             if(e.Message.Length>85)MessageBox.Show(this,e.Message,"Game saves",MessageBoxButtons.OK,MessageBoxIcon.Information);
         }
         finally { Busy(false); await ScanSaves(); }

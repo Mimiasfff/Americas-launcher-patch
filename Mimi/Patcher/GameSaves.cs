@@ -34,7 +34,10 @@ internal static class GameSaves
             throw new InvalidDataException("Unexpected save contents. Choose a compatible GTA VI saves folder.");
     }
 
-    static List<string> Files(string folder)
+    static bool Unrelated(string[] parts, bool directory) =>
+        !Profile.IsMatch(parts[0]) || (parts.Length == 1 && !directory);
+
+    static List<string> Files(string folder, ICollection<string>? skipped = null)
     {
         var files = new List<string>();
         long total = 0;
@@ -45,10 +48,16 @@ internal static class GameSaves
             foreach (var item in Directory.EnumerateFileSystemEntries(path))
             {
                 if (++count > 8192) throw new InvalidDataException("Too many save entries.");
-                Plain(item);
                 var relative = Path.GetRelativePath(folder, item);
                 bool dir = Directory.Exists(item);
-                CheckPath(relative.Split(Path.DirectorySeparatorChar),dir);
+                var parts = relative.Split(Path.DirectorySeparatorChar);
+                if (skipped != null && parts.Length == 1 && Unrelated(parts,dir))
+                {
+                    skipped.Add(dir ? relative + Path.DirectorySeparatorChar : relative);
+                    continue;
+                }
+                Plain(item);
+                CheckPath(parts,dir);
                 if (dir) Walk(item);
                 else
                 {
@@ -115,12 +124,25 @@ internal static class GameSaves
         return folder;
     }
 
-    internal static Snapshot ImportFolder(string path, string destination)
+    internal static Imported ImportFolder(string path, string destination)
     {
         string folder = SavesFolder(path);
         if (IgnoreCase.Equals(folder,Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination))))
             throw new InvalidDataException("That is the active save folder. Select the separate saves folder you want to import.");
-        return Inspect(folder);
+        var skipped = new List<string>();
+        var files = Files(folder,skipped);
+        string stage = Directory.CreateTempSubdirectory("mimi-stage-").FullName;
+        try
+        {
+            foreach (string rel in files)
+            {
+                string dest = Path.Combine(stage,rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                File.Copy(Path.Combine(folder,rel),dest);
+            }
+            return new(Inspect(stage),skipped);
+        }
+        catch { RemoveTemp(stage); throw; }
     }
 
     static void VerifyExport(Snapshot current, Snapshot check)
@@ -190,7 +212,7 @@ internal static class GameSaves
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    internal sealed record Imported(Snapshot Save) : IDisposable
+    internal sealed record Imported(Snapshot Save, IReadOnlyList<string> Skipped) : IDisposable
     {
         public void Dispose() => RemoveTemp(Save.Folder);
     }
@@ -214,6 +236,7 @@ internal static class GameSaves
             long total = 0;
             byte[] buffer = new byte[81920];
             var seen = new HashSet<string>(IgnoreCase);
+            var skipped = new List<string>();
             foreach (var entry in zip.Entries)
             {
                 string name = entry.FullName.Replace('\\','/');
@@ -226,13 +249,21 @@ internal static class GameSaves
                 if (rel.Length == 0 && dir) continue;
                 if (dir) rel = rel[..^1];
                 var parts = rel.Split('/');
+                if (parts.Any(p => p is "" or "." or ".." || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+                    throw new InvalidDataException("Unsafe path in the ZIP. Nothing was imported.");
+                if (Unrelated(parts,dir))
+                {
+                    string item = parts.Length > 1 || dir ? parts[0] + "/" : parts[0];
+                    if (!skipped.Contains(item,IgnoreCase)) skipped.Add(item);
+                    continue;
+                }
                 CheckPath(parts,dir);
                 if (!seen.Add(rel) || entry.Length > Limit - total || (dir && entry.Length != 0))
                     throw new InvalidDataException("Duplicate or oversized save entry.");
                 total += entry.Length;
                 if (!dir) VerifiedZip.Extract(entry,Path.Combine(stage,Path.Combine(parts)),buffer);
             }
-            return new(Inspect(stage));
+            return new(Inspect(stage),skipped);
         }
         catch { RemoveTemp(stage); throw; }
     }

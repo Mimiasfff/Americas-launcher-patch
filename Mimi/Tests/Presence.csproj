@@ -12,5 +12,8 @@
     <Compile Include="../../src/AmericasLauncher/Services/SaveScanner.cs" Link="SaveScanner.cs"/>
     <Compile Include="../../src/AmericasLauncher/Services/VerifiedZip.cs" Link="VerifiedZip.cs"/>
     <Compile Include="../Patcher/GameSaves.cs" Link="GameSaves.cs"/>
+    <Compile Include="../Patcher/Runners.cs" Link="Runners.cs"/>
+    <Compile Include="../Patcher/DiscordPicture.cs" Link="DiscordPicture.cs"/>
+    <EmbeddedResource Include="../../src/AmericasLauncher/Data/runners.json" LogicalName="runners.json"/>
   </ItemGroup>
 </Project>
