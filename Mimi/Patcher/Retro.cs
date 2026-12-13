@@ -134,10 +134,10 @@ sealed partial class Patcher
         }
         else if (page == 1)
         {
-            Group(g,136,172,false,"Play GTA VI");
-            Group(g,320,208,true,"Before you play");
+            Group(g,136,212,false,"Play GTA VI");
+            Group(g,360,168,true,"Before you play");
             Picture(g,kitty,21,168,96);
-            Picture(g,angel,31,358,79);
+            Picture(g,angel,31,398,79);
         }
         else Group(g,136,392,false,"Activity log");
         g.FillRectangle(Brushes.White,18,540,604,43);

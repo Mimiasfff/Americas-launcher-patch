@@ -9,7 +9,8 @@ static partial class Patch
     public static string Backup(string original) => original + ".mimi.bak";
 
     static readonly byte[][] Earlier = [Convert.FromHexString("93A201BD329BF13B575E79F2DDBFA1E1CA91284371E3776913F873FB2D18E79F"),
-        Convert.FromHexString("B9E7AEBE29AFE006B0ADE6D9EAD99906024F26B52A5AC23F18D791A8033E350E")];
+        Convert.FromHexString("B9E7AEBE29AFE006B0ADE6D9EAD99906024F26B52A5AC23F18D791A8033E350E"),
+        Convert.FromHexString("01F4D02DA7900C96FF7AEED35A0EADFDA98F8F758C2578B65014A04B334136F1")];
     static bool IsEarlier(byte[] hash) => Earlier.Any(hash.SequenceEqual);
 
     static readonly (string Name, string Label)[] Apps = [

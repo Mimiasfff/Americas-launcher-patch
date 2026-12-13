@@ -1,5 +1,5 @@
 diff --git a/src/AmericasLauncher/MainWindow.CNF.cs b/src/AmericasLauncher/MainWindow.CNF.cs
-index 1607bc6..e658b7a 100644
+index 1607bc6..af675a6 100644
 --- a/src/AmericasLauncher/MainWindow.CNF.cs
 +++ b/src/AmericasLauncher/MainWindow.CNF.cs
 @@ -1203,7 +1203,7 @@ public partial class MainWindow
@@ -11,6 +11,15 @@ index 1607bc6..e658b7a 100644
          var playKey = PlayKey(CnfActive);
          PlayTimeStart(playKey, CnfDisplayName(CnfActive));
          CnfLog($"> {script}");
+@@ -1238,7 +1238,7 @@ public partial class MainWindow
+                 WatchCnfGameExit(CnfFolderPath, watch.Token, selection.Target);
+             var code = await ProcessRunner.RunInteractiveAsync("cmd.exe", $@"/d /c .\{script}", CnfFolderPath, Line,
+                 send => { _cnfSend = send; }, cts.Token,
+-                environment: hdr?.Environment(display?.Active, display?.WhiteNits, display?.PeakNits));
++                environment: WindowEnvironment(hdr?.Environment(display?.Active, display?.WhiteNits, display?.PeakNits)));
+             CnfLog(autoStopped ? $"{script} closed: the game has exited, so the window was stopped." : $"{script} finished with code {code}.");
+             gameCode ??= code;
+         }
 @@ -1258,7 +1258,7 @@ public partial class MainWindow
              cts.Dispose();
              _cnfRunning = false;
@@ -21,10 +30,31 @@ index 1607bc6..e658b7a 100644
              if (gameCode is { } ended) ShowRunProblem(diagnosis.Finish(ended), CnfLog);
              LoadCnfSettings();
 diff --git a/src/AmericasLauncher/MainWindow.CommandLine.cs b/src/AmericasLauncher/MainWindow.CommandLine.cs
-index 9c8edb5..0002618 100644
+index 9c8edb5..665fee3 100644
 --- a/src/AmericasLauncher/MainWindow.CommandLine.cs
 +++ b/src/AmericasLauncher/MainWindow.CommandLine.cs
-@@ -44,7 +44,7 @@ public partial class MainWindow
+@@ -10,6 +10,7 @@ public partial class MainWindow
+ {
+     private string? _argPlay;
+     private string? _argConsole;
++    private string? _argWindow;
+     private bool _argExitOnClose;
+     private bool _argGameStarted;
+ 
+@@ -27,6 +28,12 @@ public partial class MainWindow
+                 "s" or "series-s" or "seriess" => "s",
+                 _ => null
+             };
++            else if (arg is "--window" or "-window" or "/window") _argWindow = Next()?.ToLowerInvariant() switch
++            {
++                "borderless" or "borderless-windowed" => "borderless",
++                "windowed" or "window" => "windowed",
++                _ => null
++            };
+             else if (arg is "--exit-on-close" or "-exit-on-close" or "/exit-on-close") _argExitOnClose = true;
+         }
+         if (_argPlay != null)
+@@ -44,10 +51,10 @@ public partial class MainWindow
          _ => null
      };
  
@@ -32,8 +62,12 @@ index 9c8edb5..0002618 100644
 +    private async void PlayFromCommandLine()
      {
          var id = _argPlay!;
-         Log($"Started with --play {id}" + (_argConsole != null ? $" --console {_argConsole}" : "") + (_argExitOnClose ? " --exit-on-close" : "") + ".");
-@@ -90,12 +90,12 @@ public partial class MainWindow
+-        Log($"Started with --play {id}" + (_argConsole != null ? $" --console {_argConsole}" : "") + (_argExitOnClose ? " --exit-on-close" : "") + ".");
++        Log($"Started with --play {id}" + (_argConsole != null ? $" --console {_argConsole}" : "") + (_argWindow != null ? $" --window {_argWindow}" : "") + (_argExitOnClose ? " --exit-on-close" : "") + ".");
+ 
+         if (id == "quickplay")
+         {
+@@ -90,12 +97,30 @@ public partial class MainWindow
              return;
          }
          _argGameStarted = true;
@@ -45,6 +79,24 @@ index 9c8edb5..0002618 100644
      private string? CommandLineConsoleFor(RunnerProfile profile) =>
 -        _argGameStarted && _argConsole != null && IsVodka(profile) ? _argConsole : null;
 +        _argGameStarted && _argConsole != null && profile.SupportsConsole ? _argConsole : null;
++
++    private RunnerLaunchOptions? WindowOptions(RunnerLaunchOptions? options)
++    {
++        if (!_argGameStarted || _argWindow == null) return options;
++        var copy = new RunnerLaunchOptions { ExtraArgs = options?.ExtraArgs ?? "" };
++        if (options != null) foreach (var (name, value) in options.Env) copy.Env[name] = value;
++        copy.Env["LARP_DISPLAY_MODE"] = _argWindow;
++        return copy;
++    }
++
++    private IReadOnlyDictionary<string, string?>? WindowEnvironment(IReadOnlyDictionary<string, string?>? environment)
++    {
++        if (!_argGameStarted || _argWindow == null) return environment;
++        var merged = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
++        if (environment != null) foreach (var (name, value) in environment) merged[name] = value;
++        merged["LARP_DISPLAY_MODE"] = _argWindow;
++        return merged;
++    }
  
      private void CommandLineProblem(string message)
      {
@@ -96,7 +148,7 @@ index 3f66735..d56ac5f 100644
                                  </Border>
                                  </StackPanel>
 diff --git a/src/AmericasLauncher/MainWindow.xaml.cs b/src/AmericasLauncher/MainWindow.xaml.cs
-index c745ea1..e891400 100644
+index c745ea1..27bc676 100644
 --- a/src/AmericasLauncher/MainWindow.xaml.cs
 +++ b/src/AmericasLauncher/MainWindow.xaml.cs
 @@ -89,7 +89,6 @@ public partial class MainWindow : Window
@@ -223,6 +275,15 @@ index c745ea1..e891400 100644
          SetLaunchUi(true);
  
          try
+@@ -2987,7 +2969,7 @@ public partial class MainWindow : Window
+                 }
+             }
+ 
+-            var options = _launchStore.Get(profile.Id);
++            var options = WindowOptions(_launchStore.Get(profile.Id));
+             var process = await _launcher.Launch(
+                 profile, _config.GameFolder, exe, Log,
+                 onExited: () =>
 diff --git a/src/AmericasLauncher/Services/DiscordMessage.cs b/src/AmericasLauncher/Services/DiscordMessage.cs
 new file mode 100644
 index 0000000..3fb105e

@@ -10,6 +10,7 @@ public partial class MainWindow
 {
     private string? _argPlay;
     private string? _argConsole;
+    private string? _argWindow;
     private bool _argExitOnClose;
     private bool _argGameStarted;
 
@@ -25,6 +26,12 @@ public partial class MainWindow
             {
                 "x" or "series-x" or "seriesx" => "x",
                 "s" or "series-s" or "seriess" => "s",
+                _ => null
+            };
+            else if (arg is "--window" or "-window" or "/window") _argWindow = Next()?.ToLowerInvariant() switch
+            {
+                "borderless" or "borderless-windowed" => "borderless",
+                "windowed" or "window" => "windowed",
                 _ => null
             };
             else if (arg is "--exit-on-close" or "-exit-on-close" or "/exit-on-close") _argExitOnClose = true;
@@ -47,7 +54,7 @@ public partial class MainWindow
     private async void PlayFromCommandLine()
     {
         var id = _argPlay!;
-        Log($"Started with --play {id}" + (_argConsole != null ? $" --console {_argConsole}" : "") + (_argExitOnClose ? " --exit-on-close" : "") + ".");
+        Log($"Started with --play {id}" + (_argConsole != null ? $" --console {_argConsole}" : "") + (_argWindow != null ? $" --window {_argWindow}" : "") + (_argExitOnClose ? " --exit-on-close" : "") + ".");
 
         if (id == "quickplay")
         {
@@ -96,6 +103,24 @@ public partial class MainWindow
 
     private string? CommandLineConsoleFor(RunnerProfile profile) =>
         _argGameStarted && _argConsole != null && profile.SupportsConsole ? _argConsole : null;
+
+    private RunnerLaunchOptions? WindowOptions(RunnerLaunchOptions? options)
+    {
+        if (!_argGameStarted || _argWindow == null) return options;
+        var copy = new RunnerLaunchOptions { ExtraArgs = options?.ExtraArgs ?? "" };
+        if (options != null) foreach (var (name, value) in options.Env) copy.Env[name] = value;
+        copy.Env["LARP_DISPLAY_MODE"] = _argWindow;
+        return copy;
+    }
+
+    private IReadOnlyDictionary<string, string?>? WindowEnvironment(IReadOnlyDictionary<string, string?>? environment)
+    {
+        if (!_argGameStarted || _argWindow == null) return environment;
+        var merged = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        if (environment != null) foreach (var (name, value) in environment) merged[name] = value;
+        merged["LARP_DISPLAY_MODE"] = _argWindow;
+        return merged;
+    }
 
     private void CommandLineProblem(string message)
     {

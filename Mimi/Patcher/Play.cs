@@ -9,11 +9,13 @@ namespace Mimi;
 sealed partial class Patcher
 {
     static readonly string[] ConsoleCodes = ["", "s", "x"];
+    static readonly string[] WindowCodes = ["", "borderless", "windowed"];
     static readonly string RunnersJson = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("runners.json")!).ReadToEnd();
     static string PrefsFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AmericasLauncher", "Mimi-Play.txt");
 
     readonly ComboBox playRunner = new() { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Runner" };
     readonly GlassButton[] consoleButtons = new GlassButton[3];
+    readonly GlassButton[] windowButtons = new GlassButton[3];
     readonly Dictionary<string, (long Size, DateTime Written, bool Current)> verified = new(StringComparer.OrdinalIgnoreCase);
     Dictionary<string, string> choices = new();
     Button play = null!, openLauncher = null!, viewLog = null!, refreshRunners = null!;
@@ -21,7 +23,7 @@ sealed partial class Patcher
     CheckBox exitOnClose = null!;
     LauncherSetup? setup;
     string? launcherExe, runnerList;
-    string launcherNote = "Checking…", console = "", preferredRunner = "";
+    string launcherNote = "Checking…", console = "", window = "", preferredRunner = "";
     int playScan;
     bool filling;
     Process? session;
@@ -48,18 +50,30 @@ sealed partial class Patcher
             tip.SetToolTip(consoleButtons[i],hints[i]);
             consoleButtons[i].Click += (_,_) => { console = code; SavePlayChoices(); UpdatePlay(); };
         }
-        Line("Game",118,262,76,31,13,true);
-        gamePath = Line("",195,262,415,31);
-        Line("Discord",118,361,76,31,13,true).ForeColor = berry;
-        discordInfo = Line("",195,361,415,31);
+        Line("Window",118,262,76,31,13,true);
+        string[] windowNames = ["Default", "Borderless", "Windowed"];
+        string[] windowHints = ["Use the runner’s own window setting.", "Borderless windowed: fills the screen without a border.", "A normal window with a title bar."];
+        for (int i = 0; i < windowButtons.Length; i++)
+        {
+            string code = WindowCodes[i];
+            windowButtons[i] = (GlassButton)ActionButton(windowNames[i],195+i*141,262,133,31);
+            windowButtons[i].AccessibleName = windowNames[i] + " window";
+            windowButtons[i].AccessibleDescription = windowHints[i];
+            tip.SetToolTip(windowButtons[i],windowHints[i]);
+            windowButtons[i].Click += (_,_) => { window = code; SavePlayChoices(); UpdatePlay(); };
+        }
+        Line("Game",118,304,76,31,13,true);
+        gamePath = Line("",195,304,415,31);
+        Line("Discord",118,398,76,31,13,true).ForeColor = berry;
+        discordInfo = Line("",195,398,415,31);
         discordInfo.AutoEllipsis = true;
-        Line("Launcher",118,397,76,31,13,true).ForeColor = berry;
-        launcherInfo = Line("",195,397,415,31);
+        Line("Launcher",118,432,76,31,13,true).ForeColor = berry;
+        launcherInfo = Line("",195,432,415,31);
         launcherInfo.AutoEllipsis = true;
-        exitOnClose = new CheckBox { Text = "Close Americas Launcher when the game ends", Bounds = new Rectangle(195,433,415,27),
+        exitOnClose = new CheckBox { Text = "Close Americas Launcher when the game ends", Bounds = new Rectangle(195,466,415,27),
             Font = Face(13), ForeColor = ink, BackColor = Color.White, Checked = Choice("close") != "0" };
         Controls.Add(exitOnClose);
-        Line("Americas Launcher opens, starts your runner with its saved settings and shows GTA VI on Discord. You do not need to click anything there.",118,466,492,50);
+        Line("The launcher starts your runner with its saved settings. Nothing to click there.",118,495,492,27);
         play = ActionButton("Play GTA VI",18,595,604,43);
         openLauncher = ActionButton("Open launcher only…",18,647,296,34,true);
         viewLog = ActionButton("View log",326,647,296,34,true);
@@ -84,6 +98,7 @@ sealed partial class Patcher
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         console = ConsoleCodes.Contains(Choice("console")) ? Choice("console") : "";
+        window = WindowCodes.Contains(Choice("window")) ? Choice("window") : "";
         preferredRunner = Choice("runner");
     }
 
@@ -92,6 +107,7 @@ sealed partial class Patcher
         if (playRunner.SelectedItem is PlayRunner runner) preferredRunner = runner.Id;
         choices["runner"] = preferredRunner;
         choices["console"] = console;
+        choices["window"] = window;
         choices["close"] = exitOnClose.Checked ? "1" : "0";
         string stage = PrefsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -176,6 +192,11 @@ sealed partial class Patcher
             consoleButtons[i].Enabled = idle && runner?.Console == true;
             consoleButtons[i].Pink = ConsoleCodes[i] == console;
         }
+        for (int i = 0; i < windowButtons.Length; i++)
+        {
+            windowButtons[i].Enabled = idle && runner?.Window == true;
+            windowButtons[i].Pink = WindowCodes[i] == window;
+        }
         tip.SetToolTip(playRunner, runner == null ? "Install a runner in Americas Launcher first." : $"{runner.Name} · --play {runner.Id}");
         play.Enabled = idle;
         openLauncher.Enabled = idle && launcherExe != null;
@@ -214,6 +235,11 @@ sealed partial class Patcher
                 {
                     args.AddRange(["--console", console]);
                     mode = console == "s" ? " in Series S mode" : " in Series X mode";
+                }
+                if (runner.Window && window.Length > 0)
+                {
+                    args.AddRange(["--window", window]);
+                    mode += window == "borderless" ? " (borderless window)" : " (windowed)";
                 }
                 if (exitOnClose.Checked) args.Add("--exit-on-close");
             }

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Mimi;
 
-internal sealed record PlayRunner(string Id, string Name, bool Console, string Kind)
+internal sealed record PlayRunner(string Id, string Name, bool Console, string Kind, bool Window)
 {
     public override string ToString() => Kind.Length == 0 ? Name : $"{Name}  ·  {Kind}";
 }
@@ -10,6 +10,7 @@ internal sealed record PlayRunner(string Id, string Name, bool Console, string K
 internal sealed record LauncherSetup(string Root, IReadOnlyList<PlayRunner> Runners, string? Preferred, string GameExe, bool Discord)
 {
     static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    static readonly Dictionary<string, (long Size, DateTime Written, bool Found)> scanned = new(StringComparer.OrdinalIgnoreCase);
 
     public static string DataRoot(string? launcher)
     {
@@ -36,6 +37,36 @@ internal sealed record LauncherSetup(string Root, IReadOnlyList<PlayRunner> Runn
         return empty.RootElement.Clone();
     }
 
+    static bool ReadsWindowMode(string? exe)
+    {
+        try
+        {
+            if (exe == null || !File.Exists(exe)) return false;
+            var info = new FileInfo(exe);
+            lock (scanned)
+                if (scanned.TryGetValue(exe, out var seen) && seen.Size == info.Length && seen.Written == info.LastWriteTimeUtc) return seen.Found;
+            bool found = Contains(exe, "LARP_DISPLAY_MODE"u8.ToArray());
+            lock (scanned) scanned[exe] = (info.Length, info.LastWriteTimeUtc, found);
+            return found;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    static bool Contains(string file, byte[] key)
+    {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+        var buffer = new byte[1 << 20];
+        int kept = 0;
+        for (int read; (read = stream.Read(buffer, kept, buffer.Length - kept)) > 0;)
+        {
+            int length = kept + read;
+            if (buffer.AsSpan(0, length).IndexOf(key) >= 0) return true;
+            kept = Math.Min(key.Length - 1, length);
+            Array.Copy(buffer, length - kept, buffer, 0, kept);
+        }
+        return false;
+    }
+
     static bool CnfFiles(string folder) => Directory.Exists(folder)
         && ((File.Exists(Path.Combine(folder, "bin", "larp.exe"))
              && (File.Exists(Path.Combine(folder, "series-s.cmd")) || File.Exists(Path.Combine(folder, "series-x.cmd"))))
@@ -59,6 +90,18 @@ internal sealed record LauncherSetup(string Root, IReadOnlyList<PlayRunner> Runn
         string home = Path.GetDirectoryName(root)!;
         string runnersRoot = Or(Text("CustomRunnersDir"), root);
         bool Released(string id) => File.Exists(Path.Combine(runnersRoot, "releases", id, ".al-release.txt"));
+        string? ReleaseExe(string id)
+        {
+            try
+            {
+                string folder = Path.Combine(runnersRoot, "releases", id), file = Path.Combine(folder, ".al-release.txt");
+                if (!File.Exists(file) || new FileInfo(file).Length > 4096) return null;
+                string? exe = File.ReadLines(file).Select(l => l.Split('=', 2)).Where(p => p.Length == 2 && p[0].Trim() == "exe")
+                    .Select(p => p[1].Trim()).LastOrDefault();
+                return string.IsNullOrEmpty(exe) || exe.IndexOfAny(Path.GetInvalidPathChars()) >= 0 ? null : Path.Combine(folder, exe);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
 
         var list = new List<PlayRunner>();
         using (var profiles = JsonDocument.Parse(runnersJson))
@@ -70,25 +113,25 @@ internal sealed record LauncherSetup(string Root, IReadOnlyList<PlayRunner> Runn
                 bool console = p.TryGetProperty("launchArgs", out var a) && (a.GetString() ?? "").Contains("--execute");
                 bool custom = id.StartsWith("custom", StringComparison.OrdinalIgnoreCase);
                 if (custom && !added.Contains(id)) continue;
-                bool ready = id == "nvidia"
-                    ? Text("NvidiaFolder") is { Length: > 0 } darner && File.Exists(Path.Combine(darner, "darner.exe"))
-                    : installed.Contains(id) || Released(id);
+                string? exe = id != "nvidia" ? ReleaseExe(id)
+                    : Text("NvidiaFolder") is { Length: > 0 } darner ? Path.Combine(darner, "darner.exe") : null;
+                bool ready = id == "nvidia" ? File.Exists(exe) : installed.Contains(id) || Released(id);
                 if (!ready) continue;
                 string kind = custom ? "Custom " + (id.Length > 6 ? id[6..] : "1") : "";
                 if (custom && names.TryGetValue(id, out var own) && own.Length > 0) name = own;
-                list.Add(new(id, id == "nvidia" ? "Darner" : name, console && id != "nvidia", kind));
+                list.Add(new(id, id == "nvidia" ? "Darner" : name, console && id != "nvidia", kind, ReadsWindowMode(exe)));
             }
         }
-        if (File.Exists(Path.Combine(Or(Text("FoxHoundFolder"), Path.Combine(root, "foxhound")), "Foxhound.exe")))
-            list.Add(new("foxhound", "FoxHound", false, ""));
+        string fox = Path.Combine(Or(Text("FoxHoundFolder"), Path.Combine(root, "foxhound")), "Foxhound.exe");
+        if (File.Exists(fox)) list.Add(new("foxhound", "FoxHound", false, "", ReadsWindowMode(fox)));
         if (Text("ReVIctoryFolder") is { Length: > 0 } revi && File.Exists(Path.Combine(revi, "victory.exe")))
-            list.Add(new("revictory", "ReVIctory", false, ""));
+            list.Add(new("revictory", "ReVIctory", false, "", ReadsWindowMode(Path.Combine(revi, "victory.exe"))));
         foreach (var (id, name, folder, console) in new[] {
             ("cnf-original", "Original CNF", Or(Text("CnfFolder"), Path.Combine(home, "CNF-Larp")), true),
             ("cnf-community", "Larpcity (Community)", Or(Text("CnfCommunityFolder"), Path.Combine(home, "CNF-Larp-Community")), true),
             ("cnf-amd", "Larp-AMD", Or(Text("CnfAmdFolder"), Path.Combine(home, "CNF-Larp-AMD")), true),
             ("cnf-gimzzy", "Gimzzy", Path.Combine(Local, "gimzzylarp"), false) })
-            if (CnfFiles(folder)) list.Add(new(id, name, console, "Larp based"));
+            if (CnfFiles(folder)) list.Add(new(id, name, console, "Larp based", ReadsWindowMode(Path.Combine(folder, "bin", "larp.exe"))));
 
         var recent = Fields("PlayTime")
             .Select(p => (Id: p.Name.Replace(':', '-'), When: p.Value.ValueKind == JsonValueKind.Object

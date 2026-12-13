@@ -2969,7 +2969,7 @@ public partial class MainWindow : Window
                 }
             }
 
-            var options = _launchStore.Get(profile.Id);
+            var options = WindowOptions(_launchStore.Get(profile.Id));
             var process = await _launcher.Launch(
                 profile, _config.GameFolder, exe, Log,
                 onExited: () =>

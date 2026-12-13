@@ -1238,7 +1238,7 @@ public partial class MainWindow
                 WatchCnfGameExit(CnfFolderPath, watch.Token, selection.Target);
             var code = await ProcessRunner.RunInteractiveAsync("cmd.exe", $@"/d /c .\{script}", CnfFolderPath, Line,
                 send => { _cnfSend = send; }, cts.Token,
-                environment: hdr?.Environment(display?.Active, display?.WhiteNits, display?.PeakNits));
+                environment: WindowEnvironment(hdr?.Environment(display?.Active, display?.WhiteNits, display?.PeakNits)));
             CnfLog(autoStopped ? $"{script} closed: the game has exited, so the window was stopped." : $"{script} finished with code {code}.");
             gameCode ??= code;
         }

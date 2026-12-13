@@ -19,8 +19,8 @@ sealed partial class Patcher
     void ChoosePicture()
     {
         if (busy) return;
-        using var window = new PictureWindow(DiscordImage.Load(), ClientSize.Width / (float)W) { Icon = Icon };
-        if (window.ShowDialog(this) != DialogResult.OK) return;
+        using var dialog = new PictureWindow(DiscordImage.Load(), ClientSize.Width / (float)W) { Icon = Icon };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
         string link = DiscordImage.Load();
         Status(link.Length == 0 ? "Default Discord picture set for the next game."
             : launcherExe != null ? "Discord picture saved for the next game. No need to patch again."

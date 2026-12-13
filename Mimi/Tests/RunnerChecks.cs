@@ -19,7 +19,10 @@ static class RunnerChecks
             File.WriteAllText(Path.Combine(amd, "series-s.cmd"), "");
             string darner = Directory.CreateDirectory(Path.Combine(temp, "game")).FullName;
             Directory.CreateDirectory(Path.Combine(root, "releases", "vodka"));
-            File.WriteAllText(Path.Combine(root, "releases", "vodka", ".al-release.txt"), "exe=vodka.exe");
+            File.WriteAllText(Path.Combine(root, "releases", "vodka", ".al-release.txt"), "tag=v1\nexe=vodka.exe\nactive=1");
+            var vodkaExe = new byte[(1 << 20) + 64];
+            "LARP_DISPLAY_MODE"u8.CopyTo(vodkaExe.AsSpan((1 << 20) - 6));
+            File.WriteAllBytes(Path.Combine(root, "releases", "vodka", "vodka.exe"), vodkaExe);
             string game = Path.Combine(darner, "game_scarlett_master.exe");
             File.WriteAllText(Path.Combine(root, "config.json"), $$"""
                 {
@@ -45,16 +48,21 @@ static class RunnerChecks
                 throw new Exception("Unexpected runner names or console support");
             if (setup.Preferred != "cnf-amd" || setup.Discord || setup.GameExe != game || setup.Root != root)
                 throw new Exception("Unexpected launcher settings");
+            if (found.Single(r => r.Id == "vodka").Window != true || found.Any(r => r.Id != "vodka" && r.Window))
+                throw new Exception("Unexpected window mode support");
             File.WriteAllText(Path.Combine(darner, "darner.exe"), "");
+            File.WriteAllBytes(Path.Combine(amd, "bin", "larp.exe"), "MZ LARP_DISPLAY_MODE"u8.ToArray());
             var darnerSetup = LauncherSetup.Read(root, json);
-            if (darnerSetup.Runners.FirstOrDefault(r => r.Id == "nvidia") is not { Name: "Darner", Console: false })
+            if (darnerSetup.Runners.FirstOrDefault(r => r.Id == "nvidia") is not { Name: "Darner", Console: false, Window: false })
                 throw new Exception("Darner was not detected");
+            if (darnerSetup.Runners.Single(r => r.Id == "cnf-amd").Window != true)
+                throw new Exception("Larp-AMD window mode support was not detected");
             string portable = Directory.CreateDirectory(Path.Combine(temp, "portable")).FullName;
             File.WriteAllText(Path.Combine(portable, "portable.txt"), "");
             if (LauncherSetup.DataRoot(Path.Combine(portable, "AmericasLauncher.exe")) != Path.Combine(portable, "LauncherData", "AmericasLauncher")
                 || LauncherSetup.DataRoot(Path.Combine(darner, "AmericasLauncher.exe")) != Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AmericasLauncher"))
                 throw new Exception("Unexpected launcher data folder");
-            Console.WriteLine("PASS: Play runner list, names, Series S / X support, preferred runner, Discord setting and portable data folder.");
+            Console.WriteLine("PASS: Play runner list, names, Series S / X and window support, preferred runner, Discord setting and portable data folder.");
         }
         finally { Directory.Delete(temp, true); }
     }
