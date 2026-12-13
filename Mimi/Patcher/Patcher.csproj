@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>Mimi's Americas Launcher Patcher</AssemblyName>
+    <RootNamespace>Mimi</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>mimi.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="obj/source.zip" LogicalName="source.zip"/>
+    <EmbeddedResource Include="kitty.png" LogicalName="kitty.png"/>
+    <EmbeddedResource Include="angel.png" LogicalName="angel.png"/>
+    <EmbeddedResource Include="trans-flag.png" LogicalName="trans-flag.png"/>
+    <Compile Include="../../src/AmericasLauncher/Services/DiscordMessage.cs" Link="DiscordMessage.cs"/>
+    <EmbeddedResource Include="obj/launcher.delta" LogicalName="launcher.delta"/>
+    <EmbeddedResource Include="../../src/AmericasLauncher/Data/runners.json" LogicalName="runners.json"/>
+    <Compile Include="../../src/AmericasLauncher/Services/SaveScanner.cs" Link="SaveScanner.cs"/>
+    <Compile Include="../../src/AmericasLauncher/Services/VerifiedZip.cs" Link="VerifiedZip.cs"/>
+  </ItemGroup>
+</Project>

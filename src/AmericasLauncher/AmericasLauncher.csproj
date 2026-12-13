@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>AmericasLauncher</AssemblyName>
+    <RootNamespace>AmericasLauncher</RootNamespace>
+    <_FallbackVersion>3.0.5</_FallbackVersion>
+    <Version>$(_FallbackVersion)</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationIcon>assets\americas-logo.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DiscordRichPresence" Version="1.2.1.24" />
+    <PackageReference Include="Microsoft.Windows.CsWin32" Version="0.3.371" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="RunnerListChecks" />
+    <InternalsVisibleTo Include="PortwatchModsChecks" />
+    <InternalsVisibleTo Include="FolderTransferChecks" />
+    <InternalsVisibleTo Include="DownloadCheckChecks" />
+    <Content Include="Data\runners.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <EmbeddedResource Include="Data\runners.json" LogicalName="Data/runners.json" />
+    <EmbeddedResource Include="Data\runtimes.json" LogicalName="Data/runtimes.json" />
+    <EmbeddedResource Include="..\..\release-notes\v*.md" LogicalName="relnotes/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="assets\covers\cover.*" LogicalName="covers/%(Filename)%(Extension)" />
+    <Resource Include="assets\logo.png" />
+    <Resource Include="assets\background.jpg" />
+    <Resource Include="assets\americas-logo.ico" />
+  </ItemGroup>
+
+  <Target Name="VersionFromGitTag" BeforeTargets="GetAssemblyVersion" Condition="'$(Version)' == '$(_FallbackVersion)'">
+    <Exec Command="git describe --tags --abbrev=0 --match &quot;[vV][0-9]*.[0-9]*.[0-9]*&quot;" WorkingDirectory="$(MSBuildProjectDirectory)" EchoOff="true"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_GitTag" />
+      <Output TaskParameter="ExitCode" PropertyName="_GitTagExit" />
+    </Exec>
+    <PropertyGroup Condition="'$(_GitTagExit)' == '0' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_GitTag)', '^[vV]?\d+\.\d+\.\d+$'))">
+      <Version>$(_GitTag.TrimStart('v').TrimStart('V'))</Version>
+    </PropertyGroup>
+  </Target>
+
+</Project>
