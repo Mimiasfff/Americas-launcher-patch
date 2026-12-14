@@ -19,7 +19,7 @@ static partial class Patch
         string backup = Backup(input);
         if ((found.SequenceEqual(after) || IsEarlier(found)) && File.Exists(backup) && Hash(backup).SequenceEqual(before))
             return backup;
-        throw new InvalidDataException("This file does not match the original Americas Launcher 3.2.1 build. Choose the original EXE.");
+        throw new InvalidDataException($"This file does not match the original Americas Launcher {Release} build. Choose the original {Kind}.");
     }
 
     public static void Create(string input, string folder)
@@ -61,6 +61,11 @@ static partial class Patch
                 if (!System.Security.Cryptography.SHA256.HashData(result).SequenceEqual(after))
                     throw new InvalidDataException("Could not verify the patched launcher.");
             }
+#if LINUX
+            if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+            File.SetUnixFileMode(Path.Combine(stage, Exe), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+#endif
             Directory.CreateDirectory(Path.Combine(stage, "Data"));
             using (var json = Resource("runners.json"))
             using (var dest = File.Create(Path.Combine(stage, "Data", "runners.json"))) json.CopyTo(dest);

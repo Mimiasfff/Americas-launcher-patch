@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using AmericasLauncher.Models;
@@ -109,17 +110,45 @@ public partial class MainWindow
         if (!_argGameStarted || _argWindow == null) return options;
         var copy = new RunnerLaunchOptions { ExtraArgs = options?.ExtraArgs ?? "" };
         if (options != null) foreach (var (name, value) in options.Env) copy.Env[name] = value;
-        copy.Env["LARP_DISPLAY_MODE"] = _argWindow;
+        foreach (var name in WindowVariables) copy.Env[name] = _argWindow;
         return copy;
     }
+
+    private static readonly string[] WindowVariables = ["LARP_DISPLAY_MODE", "DARNER_DISPLAY_MODE"];
 
     private IReadOnlyDictionary<string, string?>? WindowEnvironment(IReadOnlyDictionary<string, string?>? environment)
     {
         if (!_argGameStarted || _argWindow == null) return environment;
         var merged = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         if (environment != null) foreach (var (name, value) in environment) merged[name] = value;
-        merged["LARP_DISPLAY_MODE"] = _argWindow;
+        foreach (var name in WindowVariables) merged[name] = _argWindow;
         return merged;
+    }
+
+    private void MatchCnfWindowSetting()
+    {
+        if (!_argGameStarted || _argWindow == null) return;
+        CnfLog($"Window mode: {_argWindow}.");
+        if (CnfTitleFolder() is not { } title || Path.Combine(title, "settings.ini") is not { } file || !File.Exists(file)) return;
+        var borderless = _argWindow == "borderless";
+        try
+        {
+            var saved = CnfIni.Rows(File.ReadAllText(file)).Where(r => r.Key is "borderless" or "display_mode")
+                .GroupBy(r => r.Key).Select(g => g.Last()).ToList();
+            foreach (var row in saved)
+            {
+                var (wanted, opposite) = row.Key == "borderless"
+                    ? borderless ? ("on", "off") : ("off", "on")
+                    : borderless ? ("borderless", "windowed") : ("windowed", "borderless");
+                if (!row.Value.Equals(opposite, StringComparison.OrdinalIgnoreCase)) continue;
+                CnfIni.Save(file, row.Section, row.Key, wanted, row.Value);
+                CnfLog($"{row.Key} = {wanted} written to settings.ini.");
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            CnfLog("settings.ini was not changed: " + e.Message);
+        }
     }
 
     private void CommandLineProblem(string message)

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mimi's Americas Launcher Patcher
+Comment=Create a patched Americas Launcher and manage runner saves
+Exec=mimi-patcher
+Icon=mimi-patcher
+Categories=Game;Utility;
+Terminal=false
+StartupWMClass=mimi-patcher

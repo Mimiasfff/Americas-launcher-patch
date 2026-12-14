@@ -12,6 +12,13 @@ internal sealed record LauncherSetup(string Root, IReadOnlyList<PlayRunner> Runn
     static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     static readonly Dictionary<string, (long Size, DateTime Written, bool Found)> scanned = new(StringComparer.OrdinalIgnoreCase);
 
+    public static string GameLocal(string root) =>
+#if LINUX
+        Path.Combine(root, "prefix", "drive_c", "users", "steamuser", "AppData", "Local");
+#else
+        Path.GetDirectoryName(root)!;
+#endif
+
     public static string DataRoot(string? launcher)
     {
         string? dir = string.IsNullOrEmpty(launcher) ? null : Path.GetDirectoryName(Path.GetFullPath(launcher));
@@ -87,7 +94,12 @@ internal sealed record LauncherSetup(string Root, IReadOnlyList<PlayRunner> Runn
         var added = Items("AddedCustomRunners").ToHashSet(ignoreCase);
         var names = Fields("CustomRunnerNames").Where(p => p.Value.ValueKind == JsonValueKind.String)
             .ToDictionary(p => p.Name, p => p.Value.GetString()!.Trim(), ignoreCase);
-        string home = Path.GetDirectoryName(root)!;
+        string home = GameLocal(root);
+#if LINUX
+        string gimzzy = home;
+#else
+        string gimzzy = Local;
+#endif
         string runnersRoot = Or(Text("CustomRunnersDir"), root);
         bool Released(string id) => File.Exists(Path.Combine(runnersRoot, "releases", id, ".al-release.txt"));
         string? ReleaseExe(string id)
@@ -130,7 +142,7 @@ internal sealed record LauncherSetup(string Root, IReadOnlyList<PlayRunner> Runn
             ("cnf-original", "Original CNF", Or(Text("CnfFolder"), Path.Combine(home, "CNF-Larp")), true),
             ("cnf-community", "Larpcity (Community)", Or(Text("CnfCommunityFolder"), Path.Combine(home, "CNF-Larp-Community")), true),
             ("cnf-amd", "Larp-AMD", Or(Text("CnfAmdFolder"), Path.Combine(home, "CNF-Larp-AMD")), true),
-            ("cnf-gimzzy", "Gimzzy", Path.Combine(Local, "gimzzylarp"), false) })
+            ("cnf-gimzzy", "Gimzzy", Path.Combine(gimzzy, "gimzzylarp"), false) })
             if (CnfFiles(folder)) list.Add(new(id, name, console, "Larp based", ReadsWindowMode(Path.Combine(folder, "bin", "larp.exe"))));
 
         var recent = Fields("PlayTime")

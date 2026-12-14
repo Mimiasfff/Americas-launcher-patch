@@ -1,16 +1,22 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace Mimi;
 
 static partial class Patch
 {
-    public const string Exe = "AmericasLauncher.exe";
-    public static string Backup(string original) => original + ".mimi.bak";
-
+#if LINUX
+    public const string Exe = "AmericasLauncher", Release = "Linux 0.1.7", Kind = "AmericasLauncher file";
+    static readonly byte[][] Earlier = [];
+#else
+    public const string Exe = "AmericasLauncher.exe", Release = "3.2.1", Kind = "EXE";
     static readonly byte[][] Earlier = [Convert.FromHexString("93A201BD329BF13B575E79F2DDBFA1E1CA91284371E3776913F873FB2D18E79F"),
         Convert.FromHexString("B9E7AEBE29AFE006B0ADE6D9EAD99906024F26B52A5AC23F18D791A8033E350E"),
-        Convert.FromHexString("01F4D02DA7900C96FF7AEED35A0EADFDA98F8F758C2578B65014A04B334136F1")];
+        Convert.FromHexString("01F4D02DA7900C96FF7AEED35A0EADFDA98F8F758C2578B65014A04B334136F1"),
+        Convert.FromHexString("81269AFEFF06A0E38C86C984BA09595940283D8540E179344CB332B93026A341")];
+#endif
+    public static string Backup(string original) => original + ".mimi.bak";
     static bool IsEarlier(byte[] hash) => Earlier.Any(hash.SequenceEqual);
 
     static readonly (string Name, string Label)[] Apps = [
@@ -20,13 +26,37 @@ static partial class Patch
     public static string? Running()
     {
         foreach (var (name, label) in Apps)
-        {
-            var running = Process.GetProcessesByName(name);
-            foreach (var p in running) p.Dispose();
-            if (running.Length > 0) return label;
-        }
+            if (Processes(name).Count > 0) return label;
         return null;
     }
+
+    public static List<int> Processes(string name)
+    {
+        var found = new List<int>();
+#if LINUX
+        foreach (var dir in Directory.EnumerateDirectories("/proc"))
+        {
+            if (!int.TryParse(Path.GetFileName(dir), out int id) || id == Environment.ProcessId) continue;
+            try
+            {
+                var line = File.ReadAllBytes(Path.Combine(dir, "cmdline"));
+                int end = Array.IndexOf(line, (byte)0);
+                string first = Encoding.UTF8.GetString(line, 0, end < 0 ? line.Length : end);
+                string file = first[(first.LastIndexOfAny(['/', '\\']) + 1)..];
+                string comm = File.ReadAllText(Path.Combine(dir, "comm")).Trim();
+                if (Named(file, name) || Named(comm, name) || (comm.Length == 15 && (name + ".exe").StartsWith(comm, StringComparison.OrdinalIgnoreCase)))
+                    found.Add(id);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+#else
+        foreach (var p in Process.GetProcessesByName(name)) using (p) found.Add(p.Id);
+#endif
+        return found;
+    }
+
+    static bool Named(string file, string name) => file.Equals(name, StringComparison.OrdinalIgnoreCase)
+        || file.Equals(name + ".exe", StringComparison.OrdinalIgnoreCase);
 
     public static void RequireClosed()
     {
@@ -55,7 +85,7 @@ static partial class Patch
         if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
             throw new IOException($"{description} is missing or is a link. Choose the actual file.");
         if (!Hash(path).SequenceEqual(expected))
-            throw new InvalidDataException($"{description} does not match the expected 3.2.1 file. No other version can be used.");
+            throw new InvalidDataException($"{description} does not match the expected {Release} file. No other version can be used.");
     }
 
     public static void Swap(string original, string play, bool restore)
@@ -64,7 +94,7 @@ static partial class Patch
         string copy = Path.GetFullPath(Path.Combine(play, Exe));
         if (!string.Equals(Path.GetFileName(original), Exe, StringComparison.OrdinalIgnoreCase)
             || string.Equals(original, copy, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Choose the installed AmericasLauncher.exe in the top box, separate from the Play copy.");
+            throw new IOException($"Choose the installed {Exe} in the top box, separate from the Play copy.");
         string backup = Backup(original);
         using var delta = Delta();
         byte[] stock = delta.ReadBytes(32), patched = delta.ReadBytes(32);
@@ -74,9 +104,9 @@ static partial class Patch
             throw new IOException("The installed launcher is missing or is a link. Choose the actual file.");
         byte[] current = Hash(original);
         if (!current.SequenceEqual(restore ? patched : stock) && !IsEarlier(current))
-            throw new InvalidDataException($"{(restore ? "Installed patch" : "Original launcher")} does not match the expected 3.2.1 file. No other version can be used.");
+            throw new InvalidDataException($"{(restore ? "Installed patch" : "Original launcher")} does not match the expected {Release} file. No other version can be used.");
         if (!restore && IsEarlier(current) && !File.Exists(backup))
-            throw new IOException("An older Mimi build is installed but its backup is missing. Put AmericasLauncher.exe.mimi.bak back beside it first.");
+            throw new IOException($"An older Mimi build is installed but its backup is missing. Put {Exe}.mimi.bak back beside it first.");
         Verify(input, next, restore ? "Backup" : "Patched copy");
         if (!restore && !File.Exists(backup))
         {

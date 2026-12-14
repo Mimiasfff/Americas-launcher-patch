@@ -1214,6 +1214,7 @@ public partial class MainWindow
         {
             if (CnfActive == CnfRunner.Community && CnfTitleFolder() is { } title)
                 LarpCitySettings.SelectLaunchConsole(Path.Combine(title, "menu_style.ini"), script == "series-s.cmd");
+            MatchCnfWindowSetting();
             void Line(string line)
             {
                 CnfLog(line);

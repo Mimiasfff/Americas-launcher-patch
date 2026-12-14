@@ -1,0 +1,654 @@
+diff --git a/src/AmericasLauncher.Linux/MainWindow.Generated.cs b/src/AmericasLauncher.Linux/MainWindow.Generated.cs
+index c950b2e..f4da711 100644
+--- a/src/AmericasLauncher.Linux/MainWindow.Generated.cs
++++ b/src/AmericasLauncher.Linux/MainWindow.Generated.cs
+@@ -37,12 +37,6 @@ public partial class MainWindow
+         ControllerNav_Changed(sender, e);
+     }
+ 
+-    private void DiscordRpcShowBuild_Changed_CheckedChanged(object? sender, RoutedEventArgs e)
+-    {
+-        if (sender is not Avalonia.Controls.Primitives.ToggleButton b) return;
+-        DiscordRpcShowBuild_Changed(sender, e);
+-    }
+-
+     private void DiscordRpc_Changed_CheckedChanged(object? sender, RoutedEventArgs e)
+     {
+         if (sender is not Avalonia.Controls.Primitives.ToggleButton b) return;
+diff --git a/src/AmericasLauncher.Linux/MainWindow.axaml b/src/AmericasLauncher.Linux/MainWindow.axaml
+index d5e9a5c..ab628e5 100644
+--- a/src/AmericasLauncher.Linux/MainWindow.axaml
++++ b/src/AmericasLauncher.Linux/MainWindow.axaml
+@@ -3292,8 +3292,7 @@
+                                             <ToggleButton x:Name="ReviewBeforeBuildToggle" Theme="{StaticResource SettingsSwitchRow}" Tag="" Content="Review Before Build: OFF" IsChecked="False" ToolTip.Tip="Splits Install / Update into Update Source (downloads the runner with git, builds and runs nothing) and Build (builds the downloaded source without updating it), so a runner's new code can be checked before it is built." BorderThickness="0" IsCheckedChanged="ReviewBeforeBuild_Changed_CheckedChanged"/>
+                                             <ToggleButton x:Name="ShowPreLaunchTipsToggle" Theme="{StaticResource SettingsSwitchRow}" Tag="" Content="Show Pre-launch Tips: ON" IsChecked="True" ToolTip.Tip="Shows the tips before a game starts. Turn this off to skip that dialog; it can be turned back on here at any time." IsCheckedChanged="ShowPreLaunchTips_Changed_CheckedChanged"/>
+                                             <ToggleButton x:Name="ControllerNavToggle" Theme="{StaticResource SettingsSwitchRow}" Tag="" Content="Controller Navigation: ON" IsChecked="True" ToolTip.Tip="Move through the launcher with an Xbox (XInput) controller: D-pad or left stick to move, A to select, B to go back, LB/RB to switch pages. Paused while a game is running. PlayStation pads work through Steam Input or DS4Windows." IsCheckedChanged="ControllerNav_Changed_CheckedChanged"/>
+-                                            <ToggleButton x:Name="DiscordRpcToggle" Theme="{StaticResource SettingsSwitchRow}" Tag="" Content="Discord RPC: ON" IsChecked="True" ToolTip.Tip="Show your Americas Launcher status on Discord while the launcher is open." IsCheckedChanged="DiscordRpc_Changed_CheckedChanged"/>
+-                                            <ToggleButton x:Name="DiscordRpcShowBuildToggle" Theme="{StaticResource SettingsSwitchRow}" Content="Show Runners Name: ON" IsChecked="True" ToolTip.Tip="Show the runner's name on Discord while a game is running. Turn this off to only show GTA VI." IsEnabled="{Binding IsChecked, ElementName=DiscordRpcToggle}" Padding="70,12,20,14" IsCheckedChanged="DiscordRpcShowBuild_Changed_CheckedChanged"/>
++                                            <ToggleButton x:Name="DiscordRpcToggle" Theme="{StaticResource SettingsSwitchRow}" Tag="" Content="Discord RPC · GTA VI: ON" IsChecked="True" ToolTip.Tip="Show GTA VI and elapsed time on Discord only while playing." IsCheckedChanged="DiscordRpc_Changed_CheckedChanged"/>
+                                         </StackPanel>
+                                     </Border>
+                                 </StackPanel>
+diff --git a/src/AmericasLauncher/MainWindow.CNF.cs b/src/AmericasLauncher/MainWindow.CNF.cs
+index 289eb41..343850d 100644
+--- a/src/AmericasLauncher/MainWindow.CNF.cs
++++ b/src/AmericasLauncher/MainWindow.CNF.cs
+@@ -1388,7 +1388,7 @@ public partial class MainWindow
+         var autoStopped = false;
+         _cnfNote = null;
+         UpdateCnfState();
+-        DiscordRpcService.SetBuild(DiscordBuildName(CnfActive));
++        DiscordRpcService.GameStarted();
+         var playKey = PlayKey(CnfActive);
+         PlayTimeStart(playKey, CnfDisplayName(CnfActive));
+         CnfLog($"> {script}");
+@@ -1400,6 +1400,7 @@ public partial class MainWindow
+         {
+             if (CnfActive == CnfRunner.Community && CnfTitleFolder() is { } title)
+                 LarpCitySettings.SelectLaunchConsole(Path.Combine(title, "menu_style.ini"), script == "series-s.cmd");
++            MatchCnfWindowSetting();
+             // The script prints "exit N" when the game has closed and then waits at a pause. The pause prompt has no line
+             // break, so ProcessRunner does not emit it as a line: the "exit N" line is what stops the cmd window.
+             void Line(string line)
+@@ -1434,7 +1435,7 @@ public partial class MainWindow
+                     WatchCnfGameExit(CnfFolderPath, watch.Token, selection.Target);
+                 code = await ProcessRunner.RunInteractiveAsync("cmd.exe", $@"/d /c .\{script}", CnfFolderPath, Line,
+                     send => { _cnfSend = send; }, cts.Token,
+-                    environment: hdr?.Environment(display?.Active, display?.WhiteNits, display?.PeakNits));
++                    environment: WindowEnvironment(hdr?.Environment(display?.Active, display?.WhiteNits, display?.PeakNits)));
+             }
+             CnfLog(autoStopped ? $"{script} closed: the game has exited, so the window was stopped." : $"{script} finished with code {code}.");
+             gameCode ??= code;
+@@ -1455,7 +1456,7 @@ public partial class MainWindow
+             cts.Dispose();
+             _cnfRunning = false;
+             UpdateCnfState();
+-            DiscordRpcService.ClearBuild();
++            DiscordRpcService.GameEnded();
+             if (PlayTimeStop(playKey) is { } played) CnfLog(played);
+             // No exit code: the player pressed Stop.
+             if (gameCode is { } ended) ShowRunProblem(diagnosis.Finish(ended), CnfLog);
+@@ -1660,6 +1661,7 @@ public partial class MainWindow
+         if (original && opt["resolution"] != "default") env["LARP_RESOLUTION"] = opt["resolution"];
+         env["LARP_DLSS_PATH"] = Proton.WinPath(Path.Combine(bin, "dlss"));
+         env["LARP_FSR_PATH"] = Proton.WinPath(Path.Combine(bin, "fsr"));
++        AddWindowVariables(env);
+         if (original && owned.Count > 0) env["LARP_OWNED"] = string.Join(',', owned.Select(n => CnfAddons[n]));
+         // Mouse and keyboard as a pad while bindings.ini sits beside options.ini.
+         var bindings = Path.Combine(here, "bindings.ini");
+diff --git a/src/AmericasLauncher/MainWindow.CommandLine.cs b/src/AmericasLauncher/MainWindow.CommandLine.cs
+index 923c77a..0f5f819 100644
+--- a/src/AmericasLauncher/MainWindow.CommandLine.cs
++++ b/src/AmericasLauncher/MainWindow.CommandLine.cs
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: GPL-3.0-only
++using System.IO;
+ #if !AVALONIA
+ using System.Windows;
+ using System.Windows.Threading;
+@@ -25,10 +26,10 @@ public partial class MainWindow
+ {
+     private string? _argPlay;
+     private string? _argConsole;
++    private string? _argWindow;
+     private bool _argExitOnClose;
+     private bool _argGameStarted;
+ 
+-    /// <summary>Reads --play, --console and --exit-on-close. Unknown arguments (the updater's own) are left alone.</summary>
+     private void ReadCommandLine()
+     {
+         var args = Environment.GetCommandLineArgs();
+@@ -43,6 +44,12 @@ public partial class MainWindow
+                 "s" or "series-s" or "seriess" => "s",
+                 _ => null
+             };
++            else if (arg is "--window" or "-window" or "/window") _argWindow = Next()?.ToLowerInvariant() switch
++            {
++                "borderless" or "borderless-windowed" => "borderless",
++                "windowed" or "window" => "windowed",
++                _ => null
++            };
+             else if (arg is "--exit-on-close" or "-exit-on-close" or "/exit-on-close") _argExitOnClose = true;
+         }
+         if (_argPlay != null)
+@@ -61,10 +68,10 @@ public partial class MainWindow
+         _ => null
+     };
+ 
+-    private void PlayFromCommandLine()
++    private async void PlayFromCommandLine()
+     {
+         var id = _argPlay!;
+-        Log($"Started with --play {id}" + (_argConsole != null ? $" --console {_argConsole}" : "") + (_argExitOnClose ? " --exit-on-close" : "") + ".");
++        Log($"Started with --play {id}" + (_argConsole != null ? $" --console {_argConsole}" : "") + (_argWindow != null ? $" --window {_argWindow}" : "") + (_argExitOnClose ? " --exit-on-close" : "") + ".");
+ 
+         if (id == "quickplay")
+         {
+@@ -107,13 +114,65 @@ public partial class MainWindow
+             return;
+         }
+         _argGameStarted = true;
+-        Launch_Click(this, new RoutedEventArgs());
++        await LaunchSelectedAsync();
+         if (_launchCts == null) _argGameStarted = false;   // Launch did not start (Cancel in Before you launch ...): stay open
+     }
+ 
+     /// <summary>The console for this start: --console wins over the saved choice, without changing it.</summary>
+     private string? CommandLineConsoleFor(RunnerProfile profile) =>
+-        _argGameStarted && _argConsole != null && IsVodka(profile) ? _argConsole : null;
++        _argGameStarted && _argConsole != null && profile.SupportsConsole ? _argConsole : null;
++
++    private RunnerLaunchOptions? WindowOptions(RunnerLaunchOptions? options)
++    {
++        if (!_argGameStarted || _argWindow == null) return options;
++        var copy = new RunnerLaunchOptions { ExtraArgs = options?.ExtraArgs ?? "" };
++        if (options != null) foreach (var (name, value) in options.Env) copy.Env[name] = value;
++        foreach (var name in WindowVariables) copy.Env[name] = _argWindow;
++        return copy;
++    }
++
++    private static readonly string[] WindowVariables = ["LARP_DISPLAY_MODE", "DARNER_DISPLAY_MODE"];
++
++    private IReadOnlyDictionary<string, string?>? WindowEnvironment(IReadOnlyDictionary<string, string?>? environment)
++    {
++        if (!_argGameStarted || _argWindow == null) return environment;
++        var merged = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
++        if (environment != null) foreach (var (name, value) in environment) merged[name] = value;
++        AddWindowVariables(merged);
++        return merged;
++    }
++
++    private void AddWindowVariables(IDictionary<string, string?> environment)
++    {
++        if (!_argGameStarted || _argWindow == null) return;
++        foreach (var name in WindowVariables) environment[name] = _argWindow;
++    }
++
++    private void MatchCnfWindowSetting()
++    {
++        if (!_argGameStarted || _argWindow == null) return;
++        CnfLog($"Window mode: {_argWindow}.");
++        if (CnfTitleFolder() is not { } title || Path.Combine(title, "settings.ini") is not { } file || !File.Exists(file)) return;
++        var borderless = _argWindow == "borderless";
++        try
++        {
++            var saved = CnfIni.Rows(File.ReadAllText(file)).Where(r => r.Key is "borderless" or "display_mode")
++                .GroupBy(r => r.Key).Select(g => g.Last()).ToList();
++            foreach (var row in saved)
++            {
++                var (wanted, opposite) = row.Key == "borderless"
++                    ? borderless ? ("on", "off") : ("off", "on")
++                    : borderless ? ("borderless", "windowed") : ("windowed", "borderless");
++                if (!row.Value.Equals(opposite, StringComparison.OrdinalIgnoreCase)) continue;
++                CnfIni.Save(file, row.Section, row.Key, wanted, row.Value);
++                CnfLog($"{row.Key} = {wanted} written to settings.ini.");
++            }
++        }
++        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
++        {
++            CnfLog("settings.ini was not changed: " + e.Message);
++        }
++    }
+ 
+     private void CommandLineProblem(string message)
+     {
+diff --git a/src/AmericasLauncher/MainWindow.ReVIctory.cs b/src/AmericasLauncher/MainWindow.ReVIctory.cs
+index 941b042..bf679e0 100644
+--- a/src/AmericasLauncher/MainWindow.ReVIctory.cs
++++ b/src/AmericasLauncher/MainWindow.ReVIctory.cs
+@@ -239,7 +239,7 @@ public partial class MainWindow
+         _reviRunning = true;
+         _reviNote = null;
+         UpdateReVIctoryState();
+-        DiscordRpcService.SetBuild("ReVIctory");
++        DiscordRpcService.GameStarted();
+         PlayTimeStart("revictory", "ReVIctory");
+         try
+         {
+@@ -272,7 +272,7 @@ public partial class MainWindow
+             cts.Dispose();
+             _reviRunning = false;
+             UpdateReVIctoryState();
+-            DiscordRpcService.ClearBuild();
++            DiscordRpcService.GameEnded();
+             if (PlayTimeStop("revictory") is { } played) ReVIctoryLog(played);
+         }
+     }
+diff --git a/src/AmericasLauncher/MainWindow.xaml b/src/AmericasLauncher/MainWindow.xaml
+index 56dbecd..159eb17 100644
+--- a/src/AmericasLauncher/MainWindow.xaml
++++ b/src/AmericasLauncher/MainWindow.xaml
+@@ -3723,18 +3723,11 @@
+                                                       Unchecked="ControllerNav_Changed"/>
+                                         <ToggleButton x:Name="DiscordRpcToggle"
+                                                       Style="{StaticResource SettingsSwitchRow}" Tag="&#xE8BD;"
+-                                                      Content="Discord RPC: ON"
++                                                      Content="Discord RPC · GTA VI: ON"
+                                                       IsChecked="True"
+-                                                      ToolTip="Show your Americas Launcher status on Discord while the launcher is open."
++                                                      ToolTip="Show GTA VI and elapsed time on Discord only while playing."
+                                                       Checked="DiscordRpc_Changed"
+                                                       Unchecked="DiscordRpc_Changed"/>
+-                                        <ToggleButton x:Name="DiscordRpcShowBuildToggle"
+-                                                      Style="{StaticResource SettingsSwitchRow}"
+-                                                      Content="Show Runners Name: ON"
+-                                                      IsChecked="True"
+-                                                      ToolTip="Show the runner's name on Discord while a game is running. Turn this off to only show GTA VI." IsEnabled="{Binding IsChecked, ElementName=DiscordRpcToggle}"
+-                                                      Checked="DiscordRpcShowBuild_Changed"
+-                                                      Unchecked="DiscordRpcShowBuild_Changed" Padding="70,12,20,14"/>
+                                     </StackPanel>
+                                 </Border>
+                             </StackPanel>
+diff --git a/src/AmericasLauncher/MainWindow.xaml.cs b/src/AmericasLauncher/MainWindow.xaml.cs
+index b797752..c01dfda 100644
+--- a/src/AmericasLauncher/MainWindow.xaml.cs
++++ b/src/AmericasLauncher/MainWindow.xaml.cs
+@@ -113,7 +113,6 @@ public partial class MainWindow : Window
+         InitMangoHud();
+ #endif
+         DiscordRpcToggle.IsChecked = _config.DiscordRpcEnabled;
+-        DiscordRpcShowBuildToggle.IsChecked = _config.DiscordRpcShowBuild;
+ 
+         // Restore the saved launcher language.
+         _languageInit = true;
+@@ -128,9 +127,7 @@ public partial class MainWindow : Window
+         Loaded += (_, _) => ClampWindowToScreen();
+         Localizer.Apply(this);
+         AutoUpdateToggle.Content = _config.AutoUpdate ? "Auto Update: ON" : "Auto Update: OFF";
+-        DiscordRpcToggle.Content = _config.DiscordRpcEnabled ? "Discord RPC: ON" : "Discord RPC: OFF";
+-        DiscordRpcShowBuildToggle.Content = _config.DiscordRpcShowBuild ? "Show Runners Name: ON" : "Show Runners Name: OFF";
+-        DiscordRpcService.SetShowBuild(_config.DiscordRpcShowBuild);
++        DiscordRpcToggle.Content = _config.DiscordRpcEnabled ? "Discord RPC · GTA VI: ON" : "Discord RPC · GTA VI: OFF";
+         DiscordRpcService.SetEnabled(_config.DiscordRpcEnabled);
+         ReviewBeforeBuildToggle.IsChecked = _config.ReviewBeforeBuild;
+         ApplyReviewBeforeBuild();
+@@ -547,7 +544,7 @@ public partial class MainWindow : Window
+ 
+     /// <summary>The console a launch uses: Vodka's own choice (Series S by default), other runners keep none.</summary>
+     private string ConsoleModeFor(RunnerProfile profile) =>
+-        IsVodka(profile) ? CommandLineConsoleFor(profile) ?? (_config.ConsoleMode.GetValueOrDefault("vodka") == "x" ? "x" : "s") : "off";
++        CommandLineConsoleFor(profile) ?? (IsVodka(profile) ? (_config.ConsoleMode.GetValueOrDefault("vodka") == "x" ? "x" : "s") : "off");
+ 
+     /// <summary>Shows the current page after the title, e.g. "Americas Launcher - CNF".</summary>
+     private RadioButton? _titleNav;
+@@ -1031,7 +1028,7 @@ public partial class MainWindow : Window
+         _nvidiaCts = cts;
+         _nvidiaRunning = true;
+         UpdateNvidiaState();
+-        DiscordRpcService.SetBuild("Darner");
++        DiscordRpcService.GameStarted();
+         PlayTimeStart("nvidia", "Darner");
+         NvidiaLog($"> {exe}");
+         HideRunProblem();
+@@ -1069,7 +1066,7 @@ public partial class MainWindow : Window
+             cts.Dispose();
+             _nvidiaRunning = false;
+             UpdateNvidiaState();
+-            DiscordRpcService.ClearBuild();
++            DiscordRpcService.GameEnded();
+             if (PlayTimeStop("nvidia") is { } played) NvidiaLog(played);
+             LoadNvidiaSettings();   // the first run creates the settings file
+         }
+@@ -2475,7 +2472,7 @@ public partial class MainWindow : Window
+         // The XAML sets the toggle's state before the config is loaded in the constructor; the constructor applies the saved value.
+         if (_config is null) return;
+         var enabled = DiscordRpcToggle.IsChecked == true;
+-        DiscordRpcToggle.Content = enabled ? "Discord RPC: ON" : "Discord RPC: OFF";
++        DiscordRpcToggle.Content = enabled ? "Discord RPC · GTA VI: ON" : "Discord RPC · GTA VI: OFF";
+         if (_config.DiscordRpcEnabled == enabled)
+         {
+             DiscordRpcService.SetEnabled(enabled);
+@@ -2486,22 +2483,6 @@ public partial class MainWindow : Window
+         DiscordRpcService.SetEnabled(enabled);
+     }
+ 
+-    private void DiscordRpcShowBuild_Changed(object sender, RoutedEventArgs e)
+-    {
+-        // The XAML sets the toggle's state before the config is loaded in the constructor; the constructor applies the saved value.
+-        if (_config is null) return;
+-        var enabled = DiscordRpcShowBuildToggle.IsChecked == true;
+-        DiscordRpcShowBuildToggle.Content = enabled ? "Show Runners Name: ON" : "Show Runners Name: OFF";
+-        if (_config.DiscordRpcShowBuild == enabled)
+-        {
+-            DiscordRpcService.SetShowBuild(enabled);
+-            return;
+-        }
+-        _config.DiscordRpcShowBuild = enabled;
+-        _configService.Save(_config);
+-        DiscordRpcService.SetShowBuild(enabled);
+-    }
+-
+     private void ReviewBeforeBuild_Changed(object sender, RoutedEventArgs e)
+     {
+         var enabled = ReviewBeforeBuildToggle.IsChecked == true;
+@@ -2824,13 +2805,11 @@ public partial class MainWindow : Window
+         cts.Dispose();
+         SetLaunchUi(false);
+         UpdateRunnerLegendAndButtons(Selected);   // the card that is shown may be another one than the game's by now
+-        DiscordRpcService.ClearBuild();
++        DiscordRpcService.GameEnded();
+         CommandLineGameEnded();
+     }
+ 
+-    private static string DiscordBuildName(CnfRunner runner) => CnfDisplayName(runner);
+-
+-    private string DiscordBuildName(RunnerProfile profile)
++    private string PlayTimeBuildName(RunnerProfile profile)
+     {
+         if (string.Equals(profile.Id, "nvidia", StringComparison.OrdinalIgnoreCase))
+             return "Darner";
+@@ -3117,7 +3096,7 @@ public partial class MainWindow : Window
+     /// </summary>
+     private bool ConfirmBeforeLaunch()
+     {
+-        if (!_config.ShowPreLaunchTips) return true;
++        if (!_config.ShowPreLaunchTips || _argGameStarted) return true;
+ 
+         var tips =
+             "Before the game starts:\n\n" +
+@@ -3162,7 +3141,9 @@ public partial class MainWindow : Window
+         return start;
+     }
+ 
+-    private async void Launch_Click(object sender, RoutedEventArgs e)
++    private async void Launch_Click(object sender, RoutedEventArgs e) => await LaunchSelectedAsync();
++
++    private async Task LaunchSelectedAsync()
+     {
+         // The button is "Stop Game" from the first moment of the launch.
+         if (_launchCts != null)
+@@ -3223,8 +3204,8 @@ public partial class MainWindow : Window
+         HideRunProblem();
+         _launchCts = cts;
+         _launchProfile = profile;
+-        DiscordRpcService.SetBuild(DiscordBuildName(profile));
+-        PlayTimeStart(profile.Id, DiscordBuildName(profile));
++        DiscordRpcService.GameStarted();
++        PlayTimeStart(profile.Id, PlayTimeBuildName(profile));
+         SetLaunchUi(true);
+ 
+         await Start(null);
+@@ -3251,7 +3232,7 @@ public partial class MainWindow : Window
+                     }
+                 }
+ 
+-                var options = _launchStore.Get(profile.Id);
++                var options = WindowOptions(_launchStore.Get(profile.Id));
+                 var process = await _launcher.Launch(
+                     profile, _config.GameFolder, exe, Log,
+                     onExited: () =>
+diff --git a/src/AmericasLauncher/Services/DiscordMessage.cs b/src/AmericasLauncher/Services/DiscordMessage.cs
+new file mode 100644
+index 0000000..3fb105e
+--- /dev/null
++++ b/src/AmericasLauncher/Services/DiscordMessage.cs
+@@ -0,0 +1,68 @@
++// SPDX-License-Identifier: GPL-2.0-only
++using System.IO;
++using System.Text;
++
++namespace AmericasLauncher.Services;
++
++internal static class DiscordMessage
++{
++    public static string Location => Path.Combine(
++        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
++        "AmericasLauncher", "Mimi-Discord.txt");
++
++    public static string Validate(string text)
++    {
++        text = text.Trim();
++        if (text.Length == 1 || text.Any(char.IsControl) || Encoding.UTF8.GetByteCount(text) > 128)
++            throw new ArgumentException("Use one line of 2 to 128 UTF-8 bytes, or leave it blank. Emoji may need more space.");
++        return text;
++    }
++
++    public static string Load(string? file = null) => Read(file ?? Location, Validate);
++
++    public static void Save(string text, string? file = null) => Write(file ?? Location, Validate(text));
++
++    internal static string Read(string file, Func<string, string> validate)
++    {
++        try
++        {
++            if (!File.Exists(file) || new FileInfo(file).Length > 512) return "";
++            return validate(File.ReadAllText(file));
++        }
++        catch { return ""; }
++    }
++
++    internal static void Write(string file, string text)
++    {
++        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
++        string stage = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
++        try
++        {
++            File.WriteAllText(stage, text);
++            File.Move(stage, file, true);
++        }
++        finally { File.Delete(stage); }
++    }
++}
++
++internal static class DiscordImage
++{
++    public const int MaxLength = 128;
++
++    public static string Location => Path.Combine(Path.GetDirectoryName(DiscordMessage.Location)!, "Mimi-Discord-Image.txt");
++
++    public static string Validate(string link)
++    {
++        link = link.Trim();
++        if (link.Length == 0) return link;
++        if (link.Length > MaxLength || link.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))
++            || !Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
++            || uri.Host.Length == 0 || uri.UserInfo.Length > 0)
++            throw new ArgumentException($"Use a direct https:// link to the PNG, up to {MaxLength} characters.");
++        return link;
++    }
++
++    public static string Load(string? file = null) => DiscordMessage.Read(file ?? Location, Validate);
++
++    public static void Save(string link, string? file = null) => DiscordMessage.Write(file ?? Location, Validate(link));
++}
+diff --git a/src/AmericasLauncher/Services/DiscordRpcService.cs b/src/AmericasLauncher/Services/DiscordRpcService.cs
+index 2334281..d3071b1 100644
+--- a/src/AmericasLauncher/Services/DiscordRpcService.cs
++++ b/src/AmericasLauncher/Services/DiscordRpcService.cs
+@@ -1,141 +1,94 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ using DiscordRPC;
++using DiscordRPC.IO;
++using DiscordRPC.Logging;
++using System.Text.Json.Nodes;
+ 
+ namespace AmericasLauncher.Services;
+ 
+ public static class DiscordRpcService
+ {
+     private const string AppId = "1579582139551326421";
+-    private const string LargeImageKey = "logo";
+-    private const string LargeImageText = "Americas Launcher";
+-
+     private static DiscordRpcClient? _client;
+-    private static readonly object _gate = new();
+-    private static string? _currentBuild;
+-    private static Timestamps _timestamps = Timestamps.Now;
+-
+-    public static bool IsEnabled { get; private set; }
+-    public static bool ShowBuild { get; private set; } = true;
++    private static Timestamps? _started;
++    private static bool _enabled;
+ 
+     public static void SetEnabled(bool enabled)
+     {
+-        lock (_gate)
+-        {
+-            IsEnabled = enabled;
+-            if (enabled)
+-            {
+-                StartLocked();
+-                ApplyPresenceLocked();
+-            }
+-            else
+-            {
+-                StopLocked();
+-            }
+-        }
++        _enabled = enabled;
++        Update();
+     }
+ 
+-    /// <summary>Controls whether the active build name ("Build: ...") is included in Discord Rich Presence.</summary>
+-    public static void SetShowBuild(bool showBuild)
++    public static void GameStarted()
+     {
+-        lock (_gate)
+-        {
+-            ShowBuild = showBuild;
+-            if (!IsEnabled) return;
+-            StartLocked();
+-            ApplyPresenceLocked();
+-        }
++        _started = Timestamps.Now;
++        Update();
+     }
+ 
+-    /// <summary>Shows "GTA VI / Build: {buildName}" while a build is running.</summary>
+-    public static void SetBuild(string? buildName)
++    public static void GameEnded()
+     {
+-        lock (_gate)
+-        {
+-            _currentBuild = string.IsNullOrWhiteSpace(buildName) ? null : buildName.Trim();
+-            _timestamps = Timestamps.Now;
+-            if (!IsEnabled) return;
+-            StartLocked();
+-            ApplyPresenceLocked();
+-        }
++        _started = null;
++        Update();
+     }
+ 
+-    /// <summary>Returns to the idle "In the launcher" status.</summary>
+-    public static void ClearBuild() => SetBuild(null);
++    public static void Shutdown() => GameEnded();
+ 
+-    public static void Shutdown()
++    private static void Update()
+     {
+-        lock (_gate)
++        if (!_enabled || _started == null)
+         {
+-            StopLocked();
+-        }
+-    }
+-
+-    private static void StartLocked()
+-    {
+-        if (string.IsNullOrWhiteSpace(AppId) || AppId.StartsWith("REPLACE_", StringComparison.Ordinal))
+-            return;
+-        if (_client is { IsDisposed: false })
++            Disconnect();
+             return;
++        }
+ 
+         try
+         {
+-            var client = new DiscordRpcClient(AppId);
+-            client.OnReady += (_, _) =>
++            if (_client == null)
+             {
+-                lock (_gate)
+-                {
+-                    if (ReferenceEquals(_client, client) && IsEnabled)
+-                        ApplyPresenceLocked();
+-                }
+-            };
+-            _client = client;
+-            client.Initialize();
+-        }
+-        catch
+-        {
+-            try { _client?.Dispose(); } catch { }
+-            _client = null;
++                _client = new DiscordRpcClient(AppId, client: new GameActivityPipe(new ManagedNamedPipeClient(), DiscordMessage.Load(), DiscordImage.Load()));
++                if (!_client.Initialize()) { Disconnect(); return; }
++            }
++            _client.SetPresence(new RichPresence { Timestamps = _started });
+         }
++        catch { Disconnect(); }
+     }
+ 
+-    private static void ApplyPresenceLocked()
++    private static void Disconnect()
+     {
+         var client = _client;
+-        if (client is not { IsDisposed: false })
+-            return;
++        _client = null;
++        if (client == null) return;
++        try { client.ClearPresence(); } catch { }
++        try { client.Dispose(); } catch { }
++    }
++}
+ 
+-        var presence = new RichPresence
++internal sealed class GameActivityPipe(INamedPipeClient inner, string message = "", string image = "") : INamedPipeClient
++{
++    public ILogger Logger { get => inner.Logger; set => inner.Logger = value; }
++    public bool IsConnected => inner.IsConnected;
++    public int ConnectedPipe => inner.ConnectedPipe;
++    public bool Connect(int pipe) => inner.Connect(pipe);
++    public bool ReadFrame(out PipeFrame frame) => inner.ReadFrame(out frame);
++    public void Close() => inner.Close();
++    public void Dispose() => inner.Dispose();
++
++    public bool WriteFrame(PipeFrame frame)
++    {
++        if (frame.Opcode == Opcode.Frame && JsonNode.Parse(frame.Data) is JsonObject packet
++            && (string?)packet["cmd"] == "SET_ACTIVITY" && packet["args"] is JsonObject args
++            && args["activity"] is JsonObject activity)
+         {
+-            Assets = new Assets
++            args["activity"] = new JsonObject
+             {
+-                LargeImageKey = LargeImageKey,
+-                LargeImageText = LargeImageText
+-            },
+-            Timestamps = _timestamps
+-        };
+-
+-        if (!string.IsNullOrWhiteSpace(_currentBuild))
+-        {
+-            presence.Details = "GTA VI";
+-            if (ShowBuild)
+-                presence.State = "Build: " + _currentBuild;
+-        }
+-        else
+-        {
+-            presence.Details = "In the launcher";
++                ["name"] = "GTA VI",
++                ["type"] = 0,
++                ["timestamps"] = activity["timestamps"]?.DeepClone()
++            };
++            if (message.Length > 0) args["activity"]!["details"] = message;
++            if (image.Length > 0) args["activity"]!["assets"] = new JsonObject { ["large_image"] = image, ["large_text"] = "GTA VI" };
++            frame.Message = packet.ToJsonString();
+         }
+-
+-        try { client.SetPresence(presence); } catch { }
+-    }
+-
+-    private static void StopLocked()
+-    {
+-        var client = _client;
+-        _client = null;
+-        if (client == null)
+-            return;
+-
+-        try { client.ClearPresence(); } catch { }
+-        try { client.Dispose(); } catch { }
++        return inner.WriteFrame(frame);
+     }
+ }

@@ -13,7 +13,7 @@ static class RunnerChecks
             var empty = LauncherSetup.Read(root, json);
             if (empty.Runners.Any(r => r.Id != "cnf-gimzzy") || !empty.Discord || empty.Preferred != null && empty.Preferred != "cnf-gimzzy")
                 throw new Exception("Unexpected runners without a config");
-            string amd = Path.Combine(temp, "CNF-Larp-AMD");
+            string amd = Path.Combine(LauncherSetup.GameLocal(root), "CNF-Larp-AMD");
             Directory.CreateDirectory(Path.Combine(amd, "bin"));
             File.WriteAllText(Path.Combine(amd, "bin", "larp.exe"), "");
             File.WriteAllText(Path.Combine(amd, "series-s.cmd"), "");

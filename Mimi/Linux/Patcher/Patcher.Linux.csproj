@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <AssemblyName>mimi-patcher</AssemblyName>
+    <Product>Mimi's Americas Launcher Patcher</Product>
+    <Version>1.1.0</Version>
+    <RootNamespace>Mimi</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);LINUX</DefineConstants>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="11.3.23" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../Patcher/Patch.cs;../../Patcher/Install.cs;../../Patcher/GameSaves.cs;../../Patcher/Runners.cs;../../Patcher/DiscordPicture.cs" LinkBase="Shared" />
+    <Compile Include="../../../src/AmericasLauncher/Services/DiscordMessage.cs;../../../src/AmericasLauncher/Services/SaveScanner.cs;../../../src/AmericasLauncher/Services/VerifiedZip.cs" LinkBase="Shared" />
+    <EmbeddedResource Include="../../Patcher/kitty.png" LogicalName="kitty.png" />
+    <EmbeddedResource Include="../../Patcher/angel.png" LogicalName="angel.png" />
+    <EmbeddedResource Include="../../Patcher/trans-flag.png" LogicalName="trans-flag.png" />
+    <EmbeddedResource Include="../../Patcher/mimi.ico" LogicalName="mimi.ico" />
+    <EmbeddedResource Include="../../../src/AmericasLauncher/Data/runners.json" LogicalName="runners.json" />
+    <EmbeddedResource Include="obj/launcher.delta" LogicalName="launcher.delta" />
+    <EmbeddedResource Include="obj/source.zip" LogicalName="source.zip" />
+    <AvaloniaResource Include="fonts/*.ttf" />
+  </ItemGroup>
+</Project>

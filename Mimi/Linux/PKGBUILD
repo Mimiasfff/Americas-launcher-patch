@@ -1,0 +1,25 @@
+pkgname=mimi-americas-launcher-patcher-bin
+pkgver=1.1.0
+pkgrel=1
+pkgdesc="Mimi's native Americas Launcher patcher and save manager"
+arch=('x86_64')
+license=('GPL-3.0-only' 'MIT' 'OFL-1.1')
+depends=('glibc' 'gcc-libs' 'fontconfig' 'freetype2' 'libx11' 'libice' 'libsm'
+         'libxcursor' 'libxrandr' 'libxi' 'openssl' 'icu')
+optdepends=('gtk3: native file chooser' 'xdg-desktop-portal: portal file chooser'
+            'xdg-utils: open folders and links' 'dbus: reveal files in the file manager'
+            'umu-launcher: run supported games with Proton' 'xorg-xwayland: use under Wayland')
+options=('!strip' '!debug')
+source=("Mimi-Patcher-$pkgver-linux-x64.tar.gz")
+sha256sums=('@SHA256@')
+
+package() {
+    cd "Mimi-Patcher-$pkgver-linux-x64"
+    install -Dm755 mimi-patcher "$pkgdir/opt/mimi-patcher/mimi-patcher"
+    install -d "$pkgdir/usr/bin"
+    ln -s /opt/mimi-patcher/mimi-patcher "$pkgdir/usr/bin/mimi-patcher"
+    install -Dm644 mimi-patcher.desktop "$pkgdir/usr/share/applications/mimi-patcher.desktop"
+    install -Dm644 mimi-patcher.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/mimi-patcher.png"
+    install -Dm644 README-Linux.txt "$pkgdir/usr/share/doc/$pkgname/README-Linux.txt"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE OFL.txt Dotnet-*.txt Third-Party-Notices.txt
+}
