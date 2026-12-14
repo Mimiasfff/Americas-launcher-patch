@@ -1,4 +1,4 @@
-Mimi's Americas Launcher Patcher 1.1.0 for Linux x86-64
+Mimi's Americas Launcher Patcher 1.2.0 for Linux x86-64
 
 Get the original AmericasLauncher-v0.1.7-linux-x64.tar.gz from
 https://github.com/isaac-btw/AmericasLauncher-linux/releases/tag/v0.1.7
@@ -31,6 +31,16 @@ Install your own game and a compatible runner following upstream's instructions.
    custom saves directory. Import can replace matching story slots.
 5. The Log tab shows this session. Check it for personal paths before sharing.
    Press F1 to export source. Ctrl+Tab changes tabs.
+
+Updates
+Check for updates contacts the Mimiasfff/Americas-launcher-patch GitHub
+releases page at startup and every six hours. Click the button to check
+manually. It flashes orange for a new stable release and shows its version.
+Confirm to download it. The patcher checks the file size and GitHub SHA-256.
+A portable install restarts with the new binary and keeps a .previous backup.
+For Arch packages, copy the command from the prompt, close the patcher and
+run the command in a terminal. The downloaded package is in a temporary
+folder. Pacman manages the installed files. Your Play folder stays separate.
 
 Data defaults to ~/.local/share/AmericasLauncher. Keep your Play folder
 and launcher backup when updating the patcher. Removing the Arch package

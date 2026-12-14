@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Patcher/Updater.cs" Link="Updater.cs"/>
     <Compile Include="../../src/AmericasLauncher/Services/DiscordMessage.cs" Link="DiscordMessage.cs"/>
     <PackageReference Include="DiscordRichPresence" Version="1.2.1.24"/>
     <Compile Include="../../src/AmericasLauncher/Services/DiscordRpcService.cs" Link="DiscordRpcService.cs"/>

@@ -267,6 +267,7 @@ class GlassButton : Button
 
 sealed class TabButton : Button
 {
+    public int Orange { get; set; }
     public static readonly StyledProperty<bool> ActiveProperty = AvaloniaProperty.Register<TabButton, bool>(nameof(Active));
 
     static TabButton() => AffectsRender<TabButton>(ActiveProperty, IsPointerOverProperty, IsFocusedProperty, ContentProperty);
@@ -292,7 +293,13 @@ sealed class TabButton : Button
         var r = new Rect(Bounds.Size);
         double f = r.Height / 26;
         Retro.Glass(g, new Rect(0, -f, r.Width, 28 * f), true);
-        if (Active)
+        if (Orange != 0)
+        {
+            var pill = new Rect(0, Math.Round(2 * f), r.Width, Math.Round(r.Height - 4 * f));
+            Retro.Fade(g, pill, Orange == 2 ? "FFCC67" : "FFF2DA", Orange == 2 ? "FF8B1F" : "FFCD86");
+            Retro.Border(g, pill.X, pill.Y, pill.Width, pill.Height, "C65A09");
+        }
+        else if (Active)
         {
             var pill = new Rect(0, Math.Round(3 * f), r.Width, Math.Round(r.Height - 6 * f));
             Retro.Fade(g, pill, "FFFFFF", "FFE4EF");
@@ -300,7 +307,7 @@ sealed class TabButton : Button
         }
         else if (IsPointerOver) g.FillRectangle(new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)), r);
         string text = Content as string ?? "";
-        var face = Retro.Text(text, FontSize, true, Active ? Retro.Berry : Retro.B("B03A6E"));
+        var face = Retro.Text(text, FontSize, true, Orange != 0 ? Retro.B("602100") : Active ? Retro.Berry : Retro.B("B03A6E"));
         double x = Math.Round((r.Width - face.Width) / 2), y = Math.Round((r.Height - face.Height) / 2);
         g.DrawText(Retro.Text(text, FontSize, true, Brushes.White), new Point(x, y + 1));
         g.DrawText(face, new Point(x, y));

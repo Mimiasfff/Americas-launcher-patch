@@ -9,6 +9,11 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--patcher-version"])
+        {
+            Console.WriteLine(Patcher.Version);
+            return 0;
+        }
         if (args is ["--create", var original, var target])
         {
             try { Patch.Create(Path.GetFullPath(original), Path.GetFullPath(target)); return 0; }
@@ -26,7 +31,7 @@ static class Program
 sealed partial class Patcher : Form
 {
     const string Title = "Mimi's Americas Launcher Patcher";
-    static readonly string Version = Application.ProductVersion.Split('+')[0];
+    internal static readonly string Version = Application.ProductVersion.Split('+')[0];
     string target = Path.Combine(AppContext.BaseDirectory, "Play");
     readonly TextBox source;
     readonly Button browse, change, reveal, saveMessage;
@@ -97,6 +102,7 @@ sealed partial class Patcher : Form
         pages[1] = Page(AddPlayPage);
         pages[2] = Page(AddLogPage);
         AddTabs();
+        AddUpdater();
         run.Click += async (_,_) => await ApplyOrRun();
         float zoom = Math.Min(DeviceDpi / 96f, (Screen.FromPoint(Cursor.Position).WorkingArea.Height - 80f) / H);
         ScaleUi(previewScale ?? zoom);

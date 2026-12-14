@@ -8,6 +8,7 @@ using DiscordRPC.Logging;
 SaveChecks.Run();
 RunnerChecks.Run();
 PictureChecks.Run();
+await UpdateChecks.Run();
 var sample = Path.Combine(Path.GetTempPath(), "Mimi-test-" + Guid.NewGuid().ToString("N") + ".txt");
 var pictureFile = Path.Combine(Path.GetTempPath(), "Mimi-test-" + Guid.NewGuid().ToString("N") + ".txt");
 const string vice = "https://i.example.com/vice.png";

@@ -189,6 +189,7 @@ sealed partial class Patcher
 
     sealed class TabButton : Button
     {
+        public int Orange { get; set; }
         bool active, over;
         public bool Active
         {
@@ -212,7 +213,13 @@ sealed partial class Patcher
             float f = Height / 26f;
             Glass(g, Rectangle.Round(new RectangleF(0,-f,Width,28*f)), true);
             var r = ClientRectangle;
-            if (active)
+            if (Orange != 0)
+            {
+                var pill = Rectangle.Round(new RectangleF(0,2*f,Width,Height-4*f));
+                Fade(g,pill,Orange == 2 ? "FFCC67" : "FFF2DA",Orange == 2 ? "FF8B1F" : "FFCD86");
+                Border(g,pill.X,pill.Y,pill.Width,pill.Height,"C65A09");
+            }
+            else if (active)
             {
                 var pill = Rectangle.Round(new RectangleF(0,3*f,Width,Height-6*f));
                 Fade(g,pill,"FFFFFF","FFE4EF");
@@ -227,7 +234,7 @@ sealed partial class Patcher
             r.Offset(0,1);
             TextRenderer.DrawText(g,Text,Font,r,Color.White,flags);
             r.Offset(0,-1);
-            TextRenderer.DrawText(g,Text,Font,r,active ? berry : C("B03A6E"),flags);
+            TextRenderer.DrawText(g,Text,Font,r,Orange != 0 ? C("602100") : active ? berry : C("B03A6E"),flags);
             if (over && !active)
             {
                 var size = TextRenderer.MeasureText(Text,Font);

@@ -19,6 +19,11 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--patcher-version"])
+        {
+            Console.WriteLine(Patcher.Version);
+            return 0;
+        }
         if (args is ["--create", var original, var target])
         {
             try { Patch.Create(Path.GetFullPath(original), Path.GetFullPath(target)); return 0; }
@@ -51,7 +56,7 @@ sealed class App : Application
 sealed partial class Patcher : Window
 {
     const string AppTitle = "Mimi's Americas Launcher Patcher";
-    static readonly string Version = (typeof(Patcher).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "").Split('+')[0];
+    internal static readonly string Version = (typeof(Patcher).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "").Split('+')[0];
     static string DataHome => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create);
     string target = Path.Combine(DataHome, "mimi-patcher", "Play");
     readonly Canvas stage = new() { Width = Retro.W, Height = Retro.H };
@@ -129,6 +134,7 @@ sealed partial class Patcher : Window
         pages[1] = Page(AddPlayPage);
         pages[2] = Page(AddLogPage);
         AddTabs();
+        AddUpdater();
         run.Click += async (_, _) => await ApplyOrRun();
         replace.Click += async (_, _) => await ChangeInstalled(false);
         restore.Click += async (_, _) => await ChangeInstalled(true);

@@ -5,7 +5,7 @@
     <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
     <AssemblyName>mimi-patcher</AssemblyName>
     <Product>Mimi's Americas Launcher Patcher</Product>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <RootNamespace>Mimi</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -19,7 +19,7 @@
     <PackageReference Include="Avalonia.Themes.Simple" Version="11.3.23" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="../../Patcher/Patch.cs;../../Patcher/Install.cs;../../Patcher/GameSaves.cs;../../Patcher/Runners.cs;../../Patcher/DiscordPicture.cs" LinkBase="Shared" />
+    <Compile Include="../../Patcher/Updater.cs;../../Patcher/UpdateButton.cs;../../Patcher/Patch.cs;../../Patcher/Install.cs;../../Patcher/GameSaves.cs;../../Patcher/Runners.cs;../../Patcher/DiscordPicture.cs" LinkBase="Shared" />
     <Compile Include="../../../src/AmericasLauncher/Services/DiscordMessage.cs;../../../src/AmericasLauncher/Services/SaveScanner.cs;../../../src/AmericasLauncher/Services/VerifiedZip.cs" LinkBase="Shared" />
     <EmbeddedResource Include="../../Patcher/kitty.png" LogicalName="kitty.png" />
     <EmbeddedResource Include="../../Patcher/angel.png" LogicalName="angel.png" />

@@ -1,5 +1,5 @@
 pkgname=mimi-americas-launcher-patcher-bin
-pkgver=1.1.0
+pkgver=1.2.0
 pkgrel=1
 pkgdesc="Mimi's native Americas Launcher patcher and save manager"
 arch=('x86_64')

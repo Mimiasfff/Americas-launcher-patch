@@ -8,7 +8,7 @@ static partial class Patch
 {
 #if LINUX
     public const string Exe = "AmericasLauncher", Release = "Linux 0.1.7", Kind = "AmericasLauncher file";
-    static readonly byte[][] Earlier = [];
+    static readonly byte[][] Earlier = [Convert.FromHexString("8B7ED77CD731A664AFB1038C099D404ABA96573BF687A4E312EC4186CAB6A58B")];
 #else
     public const string Exe = "AmericasLauncher.exe", Release = "3.2.1", Kind = "EXE";
     static readonly byte[][] Earlier = [Convert.FromHexString("93A201BD329BF13B575E79F2DDBFA1E1CA91284371E3776913F873FB2D18E79F"),
