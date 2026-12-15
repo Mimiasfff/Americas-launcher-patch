@@ -11,10 +11,14 @@ public partial class MainWindow
 {
     private bool ModInstallBusy => LauncherBusy || _keroseneBusy || _achBusy || _radioBusy;
 
-    private async void BrowsePortwatch_Click(object sender, RoutedEventArgs e)
+    private void BrowsePortwatch_Click(object sender, RoutedEventArgs e) =>
+        BrowseMods(sender, e, sender == BrowseMimiButton);
+
+    private async void BrowseMods(object sender, RoutedEventArgs e, bool mine, string? selectedId = null)
     {
         if (PortwatchHost.Content != null || !ModsView.IsVisible) return;
-        var browser = new PortwatchBrowser(PortwatchRunners, CheckRunner);
+        var browser = new PortwatchBrowser(PortwatchRunners, CheckRunner, mine: mine, selectedId: selectedId);
+        // Browsing can be left at any time. Only the short file commit needs exclusive access.
         browser.InstallingChanged += installing => SidebarPanel.IsEnabled = !installing;
         bool closeAfterCleanup = false;
         void OnClosing(object? source, System.ComponentModel.CancelEventArgs args)
@@ -37,9 +41,11 @@ public partial class MainWindow
         }
         if (closeAfterCleanup) { Close(); return; }
         if (!ModsView.IsVisible) return;
-        BrowsePortwatchButton.Focus();
+        (mine ? BrowseMimiButton : BrowsePortwatchButton).Focus();
         RefreshModsPage();
 
+        // Only launcher-owned commands can start the dedicated setup flows. They retain their own
+        // runner choices, prompts and package verification. The catalog cannot supply a command.
         if (browser.BuiltIn == null) return;
         if (ModInstallBusy)
         {
@@ -53,7 +59,6 @@ public partial class MainWindow
             case "World Smith": WorldSmithInstallLatest_Click(sender, e); break;
             case "SumoNoir Achievements": AchievementsInstallLatest_Click(sender, e); break;
             case "Custom Radio": RadioInstallLatest_Click(sender, e); break;
-            case "MFG Unlocker": MfgInstallLatest_Click(sender, e); break;
         }
 
         PortwatchRunner? CheckRunner(string build)
@@ -62,6 +67,7 @@ public partial class MainWindow
             var installed = PortwatchRunners();
             var runner = installed.FirstOrDefault(r => r.Build == build);
             if (runner == null) return null;
+            // A VIctory runner started outside the launcher can be using the same mods directory.
             foreach (var other in installed)
             {
                 if (other != runner && (runner.Mods == null ||
@@ -82,6 +88,7 @@ public partial class MainWindow
                 !Path.GetExtension(exe).Equals(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(exe)) return;
             exe = Path.GetFullPath(exe);
             var bin = Path.GetDirectoryName(exe)!;
+            // A custom location must not turn a game, saves or launcher folder into a plugin destination.
             bool Protected(string target)
             {
                 foreach (var path in new[] { _config.GameFolder, Path.GetDirectoryName(_config.GameExe),
@@ -91,6 +98,7 @@ public partial class MainWindow
                     if (!string.IsNullOrWhiteSpace(path) && (AtOrUnder(target, path) || AtOrUnder(path, target))) return true;
                 return AtOrUnder(target, AppContext.BaseDirectory) && !(Paths.IsPortable && AtOrUnder(target, Paths.DataHome));
             }
+            // Darner and ReVIctory can live in the game directory while their mods live in AppData.
             bool plugins = !Protected(Path.Combine(bin, "plugins")) && !Protected(Path.Combine(bin, "scripts"));
             if (folder != null && (Protected(folder) || !DedicatedModsFolder(folder))) folder = null;
             if (folder == null && (!plugins || !File.Exists(Path.Combine(bin, "vise.ini")) ||
@@ -101,14 +109,17 @@ public partial class MainWindow
         void AddProfile(Models.RunnerProfile profile, string build, string? folder)
         {
             string exe = RunnerService.ExePath(profile);
+            // User-editable runner entries and build markers can contain absolute or parent-relative paths.
             if (AtOrUnder(exe, RunnerService.SourceDir(profile))) Add(build, profile.Name, exe, folder);
         }
 
+        // Portwatch calls LarpCity "cnf". Its "larp" entry is Smoothlarp, not Original CNF.
         Add("cnf", "LarpCity (Community)", Path.Combine(CnfCommunityFolder, "bin", "larp.exe"), CnfCommunityModsPath);
         Add("larp-amd", "Larp-AMD", Path.Combine(CnfAmdFolder, "bin", "larp.exe"), CnfAmdModsPath);
         Add("minixs", "MiniXS", MiniXsService.Exe, Path.Combine(MiniXsService.Dir, "mods"));
         if (RuntimeVodkaProfile() is { } vodka)
         {
+            // Do not silently write to the default folder when Launch Options point elsewhere.
             string? folder = RunnerService.VodkaModsDirectory;
             var option = VodkaOption(vodka, "LARP_MODS_DIR");
             if (option != null && !string.Equals(folder, VodkaOptionPath(vodka, option), StringComparison.OrdinalIgnoreCase))
@@ -121,8 +132,10 @@ public partial class MainWindow
         foreach (var p in _profiles.Where(p => p.Id is "sandbar" or "victory-bogdy"))
             AddProfile(p, p.Id == "sandbar" ? "victory-sandbar" : p.Id, shared);
 
+        // Original CNF and Gimzzy do not load a generic mods folder. Require a working plugin loader.
         Add("cnf-original", "Original CNF", Path.Combine(CnfOriginalFolder, "bin", "larp.exe"), null);
         Add("gimmzy", "Gimzzy", Path.Combine(CnfGimzzyFolder, "bin", "larp.exe"), null);
+        // A shared executable or plugin directory cannot be targeted independently.
         return runners.Where(r => runners.Count(x => x.Build == r.Build ||
                 string.Equals(x.Exe, r.Exe, StringComparison.OrdinalIgnoreCase)) == 1)
             .Select(r => runners.Any(x => x != r && string.Equals(Path.GetDirectoryName(x.Exe),

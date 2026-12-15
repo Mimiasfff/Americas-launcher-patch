@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Original,
-    [string]$Version = '3.2.1',
+    [string]$Version = '3.4.4',
     [string]$Dotnet = 'dotnet'
 )
 $ErrorActionPreference = 'Stop'

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.IO;
+using AmericasLauncher.Models;
 using AmericasLauncher.Services;
 using System.Windows;
 using System.Windows.Controls;
@@ -18,6 +19,7 @@ public partial class MainWindow
         return false;
     }
 
+    // Closing the window, pressing Escape or just pressing Enter must never confirm a deletion.
     private bool ConfirmRemoval(string detail, string path, CheckBox? keep = null)
     {
         var win = NewDialog("Delete", 520, 250);
@@ -38,6 +40,8 @@ public partial class MainWindow
         return win.ShowDialog() == true;
     }
 
+    // A pending F1 move can leave two valid homes. Windows overrides postpone the
+    // move, so check the file as well as the location in use for this launch.
     private bool OverlapsDarnerFiles(string folder)
     {
         var original = DarnerFolders.DefaultHome;
@@ -47,20 +51,22 @@ public partial class MainWindow
         bool Overlaps(string path) => AtOrUnder(path, folder) || AtOrUnder(folder, path);
         foreach (var path in new[] { live.ChosenHome, live.PreviousHome, picked.ChosenHome, picked.PreviousHome })
             if (path != null && !path.Equals(original, StringComparison.OrdinalIgnoreCase) && Overlaps(path)) return true;
+        // The default home already has its own uninstall confirmation and Keep saves option.
         return live.Data is { } data && !data.Equals(Path.Combine(original, "data"), StringComparison.OrdinalIgnoreCase)
             && Overlaps(data);
     }
 
     private bool ProtectedStoragePath(string folder)
     {
-        if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathFullyQualified(folder)) return true;
+        if (IsPlayerRunnerPath(folder) || string.IsNullOrWhiteSpace(folder) || !Path.IsPathFullyQualified(folder)) return true;
         var dir = new DirectoryInfo(folder);
-        if (dir.Parent == null) return true;
+        if (dir.Parent == null || _sharedSaves.Protects(folder, SaveRunners)) return true;
         for (var part = dir; part != null; part = part.Parent)
             if ((part.Attributes & FileAttributes.ReparsePoint) != 0) return true;
         var root = Path.TrimEndingDirectorySeparator(dir.FullName);
         if (AtOrUnder(root, MiniXsService.Dir) || AtOrUnder(MiniXsService.Dir, root) || OverlapsDarnerFiles(root)) return true;
         if (VodkaDataHome() is { } data && (AtOrUnder(data, root) || AtOrUnder(root, data))) return true;
+        // Launch Options are also supplied to the runner as environment variables.
         foreach (var profile in _profiles)
         {
             var options = _launchStore.Get(profile.Id);
@@ -69,6 +75,8 @@ public partial class MainWindow
                 if (options.Env.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
                     && (AtOrUnder(value, root) || AtOrUnder(root, value))) return true;
         }
+        // These paths can be outside the runner's standard data folder. A source or cache folder
+        // must not silently take them with it, even if the user turned off "Keep saves".
         foreach (var key in new[] { "DARNER_HOME", "DARNER_MENU_FILE", "DARNER_DATA_DIR", "VICTORY_HOME", "VICTORY_DATA_DIR",
                      "LARP_DATA_DIR", "LARP_MODS_DIR", "LARP_MNK_BINDINGS" })
         {
@@ -107,6 +115,30 @@ public partial class MainWindow
             .StartsWith(root, StringComparison.OrdinalIgnoreCase);
     }
 
+    private bool IsPlayerRunnerPath(string path) => RunnerCleanup.OverlapsPlayerCopy(path, LinkedFolders());
+
+    /// <summary>
+    /// The Delete buttons are refused, with the reason, for a copy the player added. Settings from older versions do not
+    /// record who downloaded darner.exe or victory.exe, so those are still deleted after the confirmation, as before.
+    /// </summary>
+    private bool RefusePlayerCopy(string exe, string title)
+    {
+        if (exe.Length == 0 || !IsPlayerRunnerPath(exe)) return false;
+        LocBox.Show("The launcher did not download this copy, so it does not delete it.", title,
+            MessageBoxButton.OK, MessageBoxImage.Information);
+        return true;
+    }
+
+    private bool HasRemovableBuild(RunnerProfile profile) => RunnerService.LinkedExe(profile) == null
+        && new[] { RunnerService.SourceDir(profile), RunnerService.ReleaseDir(profile) }
+            .Any(path => Directory.Exists(path) && !IsPlayerRunnerPath(path));
+
+    private bool OwnsRunnerExecutable(string exe, string recorded) =>
+        !string.IsNullOrWhiteSpace(exe) && string.Equals(exe, recorded, StringComparison.OrdinalIgnoreCase)
+        && !IsPlayerRunnerPath(exe);
+
+    // A custom pipeline cache can be set to any directory. Never treat a runner's
+    // entire installation, its user data or the launcher's settings as a cache.
     private bool ProtectedCachePath(string folder)
     {
         if (ProtectedStoragePath(folder) || AtOrUnder(folder, Paths.Root)
@@ -116,7 +148,7 @@ public partial class MainWindow
         foreach (var path in new[] { CnfOriginalFolder, CnfCommunityFolder, CnfAmdFolder, CnfGimzzyFolder,
                      RunnerService.VodkaRootDirectory, FoxHoundRoot, ReVIctoryLocalFolder,
                      Path.Combine(local, "darner"), Path.Combine(local, "victory"), Path.Combine(local, "xcl"),
-                     Path.Combine(Paths.DataHome, "victory") }.Concat(LinkedFolders()))
+                     Path.Combine(Paths.DataHome, "victory") })
         {
             if (AtOrUnder(path, folder)) return true;
             if (AtOrUnder(folder, path) && !AtOrUnder(folder, Path.Combine(path, "cache"))) return true;
@@ -127,7 +159,6 @@ public partial class MainWindow
     private bool SharedRunnerPath(string folder)
     {
         if (AtOrUnder(RunnerService.CustomCacheRoot, folder) || AtOrUnder(RunnerService.CustomRunnersRoot, folder)) return true;
-        if (LinkedFolders().Any(copy => AtOrUnder(folder, copy) || AtOrUnder(copy, folder))) return true;
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var paths = new[] { CnfOriginalFolder, CnfCommunityFolder, CnfAmdFolder, CnfGimzzyFolder, FoxHoundRoot,
             ReVIctoryLocalFolder, RunnerService.VodkaRootDirectory, Path.Combine(local, "darner"),
@@ -138,6 +169,7 @@ public partial class MainWindow
             var inside = AtOrUnder(folder, path);
             var contains = AtOrUnder(path, folder);
             if (!inside && !contains) continue;
+            // Only a single exact match can be the runner we're removing.
             if (ownRoot || !inside || !contains) return true;
             ownRoot = true;
         }
@@ -159,7 +191,7 @@ public partial class MainWindow
     private bool CanDeleteRunnerExe(string exe)
     {
         if (exe.Length == 0) return true;
-        if (!Path.IsPathFullyQualified(exe)) return false;
+        if (!Path.IsPathFullyQualified(exe) || IsPlayerRunnerPath(exe)) return false;
         var full = Path.GetFullPath(exe);
         foreach (var path in new[] { _config.GameExe, Environment.ProcessPath })
         {
@@ -172,6 +204,7 @@ public partial class MainWindow
                 return false;
             }
         }
+        if (File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) return false;
         for (var parent = new FileInfo(full).Directory; parent != null; parent = parent.Parent)
         {
             if (!parent.Exists || (parent.Attributes & FileAttributes.ReparsePoint) == 0) continue;
@@ -196,11 +229,13 @@ public partial class MainWindow
         return true;
     }
 
-    private async Task<bool> RemoveStorageFolderAsync(string folder, string detail, bool offerKeep = false, bool cache = false)
+    private async Task<bool> RemoveStorageFolderAsync(string folder, string detail, bool offerKeep = false, bool cache = false,
+        Func<bool>? stillOwned = null)
     {
-        if (!StorageIdle() || !CanRemoveDirectory(folder, cache)) return false;
+        bool CanRemove() => StorageIdle() && stillOwned?.Invoke() != false && CanRemoveDirectory(folder, cache);
+        if (!CanRemove()) return false;
         var keep = offerKeep ? KeepPlayerFiles() : null;
-        if (!ConfirmRemoval(detail, folder, keep) || !StorageIdle() || !CanRemoveDirectory(folder, cache)) return false;
+        if (!ConfirmRemoval(detail, folder, keep) || !CanRemove()) return false;
         var preserve = keep?.IsChecked == true;
         _storageDeleting = true;
         IsEnabled = false;

@@ -13,18 +13,21 @@ internal static class GamePaths
         !string.IsNullOrWhiteSpace(exe) && Path.IsPathFullyQualified(exe)
         && Path.GetExtension(exe).Equals(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(exe);
 
+    // Players have picked the launcher or a runner as the game; the runner then only says it has no function table.
     private static readonly string[] NotTheGame =
         { "AmericasLauncher.exe", "vodka.exe", "vodka-launcher.exe", "darner.exe", "victory.exe", "larp.exe", "MiniXS.exe", "foxhound.exe" };
 
     internal const string RunnerAsGame =
         "Game Exe is the launcher or a runner, not the game. In Settings, select the game's own .exe (usually game_scarlett_master.exe).";
 
+    // The game is a 64-bit image and the runners load nothing else (Vodka: "expected PE32+, found Pe32"), so a
+    // 32-bit installer or tool is the wrong file. Only a header that clearly says so is refused.
     internal static bool Is32BitProgram(string exe)
     {
         try
         {
             using var file = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var pe = new PEReader(file);
+            using var pe = new PEReader(file);   // reads the headers only, however large the game is
             return pe.PEHeaders.PEHeader is { Magic: PEMagic.PE32 };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
@@ -33,6 +36,7 @@ internal static class GamePaths
         }
     }
 
+    // Compare complete path segments. A sibling such as "Game backup" is not inside "Game".
     internal static bool InsideGameFolder(string folder, string exe)
     {
         if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathFullyQualified(folder)) return false;

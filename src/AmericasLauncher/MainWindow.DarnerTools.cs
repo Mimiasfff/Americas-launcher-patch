@@ -5,12 +5,16 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+/// <summary>
+/// Darner's own download commands (darner get-dlss, darner get-fsr) and the settings file, from the Nvidia page.
+/// </summary>
 public partial class MainWindow
 {
     private void NvGetDlss_Click(object sender, RoutedEventArgs e) => RunDarnerCommand("get-dlss");
 
     private void NvGetFsr_Click(object sender, RoutedEventArgs e) => RunDarnerCommand("get-fsr");
 
+    /// <summary>Runs "darner.exe &lt;command&gt;" in its own window, which stays open after it finishes.</summary>
     private void RunDarnerCommand(string command)
     {
         if (!NvidiaInstalled)

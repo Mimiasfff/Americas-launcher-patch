@@ -3,15 +3,20 @@ using System.Windows;
 
 namespace AmericasLauncher;
 
+/// <summary>
+/// The Upscale box on the Nvidia page: the input (drawn) and output sizes of the picture chosen, following the
+/// rules of Darner's own play code (DLSS mode sets the drawn size; the output is the chosen picture size).
+/// </summary>
 public partial class MainWindow
 {
     private void NvidiaPreload_Click(object sender, RoutedEventArgs e)
     {
         if (!NvidiaInstalled || _nvidiaRunning) return;
-        _preloadOnce = true;
+        _preloadOnce = true;   // read by NvidiaFramegen_Click, which then clears it
         NvidiaFramegen_Click(sender, e);
     }
 
+    /// <summary>Recomputes the Upscale box from the picture, DLSS, frame generation type and console chosen.</summary>
     private void UpdateUpscaleInfo()
     {
         if (UpscaleInputText == null || NvConsoleBox == null || NvDlssBox == null || NvFgTypeBox == null) return;
@@ -24,6 +29,7 @@ public partial class MainWindow
 
     private static string UpscaleSize(int w, int h) => $"{w}x{h}";
 
+    /// <summary>The DLSS scale factor of a mode (input = output / factor). DLAA draws at the output size.</summary>
     private static double DlssFactor(string mode) => mode switch
     {
         "dlaa" => 1.0,
@@ -68,6 +74,7 @@ public partial class MainWindow
     {
         var outputTag = NvSelectedTag(NvSOutBox);
         var upscaling = dlss != "off" || fgType == "fsr4";
+        // The mode: the DLSS one, or without DLSS the one the picture size chosen stands for.
         var mode = dlss != "off" ? dlss : "quality";
         if (!upscaling)
             return ("1280x720", "1920x1080",
@@ -84,6 +91,7 @@ public partial class MainWindow
             };
             return (UpscaleSize(input.Item1, input.Item2), "1920x1080", "DLSS " + DlssLabel(mode) + " draws this size and upscales it to 1080p.");
         }
+        // Larger outputs: the scene is 1280x720 (853x480 at 1440p with Ultra Performance).
         var (ow, oh) = outputTag == "4k" ? (3840, 2160) : (2560, 1440);
         var (iw, ih) = outputTag == "1440" && mode == "ultraperformance" ? (853, 480) : (1280, 720);
         var largeNote = outputTag == "4k"

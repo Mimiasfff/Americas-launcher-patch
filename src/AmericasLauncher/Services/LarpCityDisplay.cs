@@ -72,6 +72,7 @@ internal sealed record LarpCityDisplay(string Id, string Device, string Name, bo
         var hwnd = new HWND(handle);
         Span<char> name = stackalloc char[64];
         var length = PInvoke.GetClassName(hwnd, name);
+        // LarpCity presents into the title's window when available, or its own "larp" window as a fallback.
         var windowClass = name[..length];
         if (!(windowClass.SequenceEqual("sgaWindowClass") || windowClass.SequenceEqual("larp"))
             || !PInvoke.GetWindowRect(hwnd, out var rect)) return false;
@@ -82,6 +83,7 @@ internal sealed record LarpCityDisplay(string Id, string Device, string Name, bo
         var height = rect.bottom - rect.top;
         var targetWidth = Bounds.right - Bounds.left;
         var targetHeight = Bounds.bottom - Bounds.top;
+        // Borderless LarpCity windows may be one pixel short for desktop composition.
         var trim = source.rcMonitor.bottom - rect.bottom;
         if (rect.left == source.rcMonitor.left && rect.right == source.rcMonitor.right && rect.top == source.rcMonitor.top && trim is 0 or 1)
         {
@@ -118,6 +120,7 @@ internal sealed record LarpCityDisplay(string Id, string Device, string Name, bo
                 DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, target.adapterId, target.id) };
             var label = PInvoke.DisplayConfigGetDeviceInfo(ref name.header) == 0 ? name.monitorFriendlyDeviceName.ToString() : "";
             bool? supported = PInvoke.DisplayConfigGetDeviceInfo(ref color.header) == 0 ? color.highDynamicRangeSupported : null;
+            // Windows expresses reference white in thousandths of 80 nits.
             int? nits = PInvoke.DisplayConfigGetDeviceInfo(ref white.header) == 0 && white.SDRWhiteLevel > 0
                 ? (int)Math.Round(white.SDRWhiteLevel * 0.08) : null;
             var pathId = name.monitorDevicePath.ToString();
@@ -134,6 +137,7 @@ internal sealed record LarpCityMonitorSelection(LarpCityDisplay? Target, LarpCit
 {
     public LarpCityDisplay? Effective => Target ?? RunnerDefault;
 
+    // v1.3.0 checks adapter 0, output 0 before it considers the luminance overrides.
     public string? HdrNotice => Target is { Active: true } && RunnerDefault is { Active: false }
         ? $"LarpCity v1.3.0 falls back to SDR while Windows HDR is off on its first output ({RunnerDefault.Name})."
         : null;

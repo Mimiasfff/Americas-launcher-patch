@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 
 namespace AmericasLauncher.Models;
 
+/// <summary>One editable row (name + value) in Settings > Launch Options.</summary>
 public sealed class EnvVarRow : INotifyPropertyChanged
 {
     private string _name = "";
@@ -15,6 +16,7 @@ public sealed class EnvVarRow : INotifyPropertyChanged
     public string Name { get => _name; set => Set(ref _name, value ?? ""); }
     public string Value { get => _value; set => Set(ref _value, value ?? ""); }
 
+    /// <summary>Why this row is not saved, or null when it is fine.</summary>
     public string? Error
     {
         get => _error;

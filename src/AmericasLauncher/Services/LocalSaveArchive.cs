@@ -7,6 +7,8 @@ using Windows.Win32.Storage.FileSystem;
 
 namespace AmericasLauncher.Services;
 
+// Capture a local list item's identity before the player chooses an action. Recheck
+// it after any dialog so a replaced ZIP or redirected library needs a new selection.
 internal sealed record LocalSaveArchive(string FilePath, long Length, DateTime Created, DateTime Written,
     uint Volume, ulong FileId)
 {
@@ -66,6 +68,7 @@ internal sealed record LocalSaveArchive(string FilePath, long Length, DateTime C
         await source.CopyToAsync(output);
     }
 
+    // Delete the same file that was checked, even if a replacement has identical timestamps and length.
     internal static void Delete(string library, string url, LocalSaveArchive? selected)
     {
         var path = CheckedPath(library, url, selected);

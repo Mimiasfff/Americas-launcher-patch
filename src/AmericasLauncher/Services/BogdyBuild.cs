@@ -3,6 +3,7 @@ using System.IO;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>BUILD_AMD.ps1 publishes a separate directory for every successful build, including its shaders.</summary>
 internal static class BogdyBuild
 {
     public static string? OutputDirectory(string line)
@@ -12,6 +13,8 @@ internal static class BogdyBuild
         return null;
     }
 
+    // Only accept this build's reported directory directly under build\artifacts. An old timestamped build
+    // (or the old target\release\victory.exe) must never make a failed or incomplete build look successful.
     public static string? RelativeExe(string source, string? output)
     {
         if (string.IsNullOrWhiteSpace(output) || !Path.IsPathFullyQualified(output)) return null;

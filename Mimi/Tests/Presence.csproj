@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="HtmlAgilityPack" Version="1.13.1" />
+    <Compile Include="../Patcher/ModCatalog.cs" Link="ModCatalog.cs"/>
     <Compile Include="../Patcher/Updater.cs" Link="Updater.cs"/>
     <Compile Include="../../src/AmericasLauncher/Services/DiscordMessage.cs" Link="DiscordMessage.cs"/>
     <PackageReference Include="DiscordRichPresence" Version="1.2.1.24"/>

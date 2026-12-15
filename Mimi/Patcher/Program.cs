@@ -76,6 +76,7 @@ sealed partial class Patcher : Form
             using var pick = new FolderBrowserDialog { Description = "Choose where to create the Play folder", UseDescriptionForTitle = true };
             if (pick.ShowDialog(this) != DialogResult.OK) return;
             target = Path.Combine(pick.SelectedPath,"Play");
+            SavePlayFolder();
             await Check();
         };
 
@@ -100,9 +101,12 @@ sealed partial class Patcher : Form
         }));
         pages[0] = home.ToArray();
         pages[1] = Page(AddPlayPage);
-        pages[2] = Page(AddLogPage);
+        pages[LogPage] = Page(AddLogPage);
+        pages[ModsPage] = Page(() => AddModsPage(false));
+        pages[MimiPage] = Page(() => AddModsPage(true));
         AddTabs();
         AddUpdater();
+        LoadPlayFolder();
         run.Click += async (_,_) => await ApplyOrRun();
         float zoom = Math.Min(DeviceDpi / 96f, (Screen.FromPoint(Cursor.Position).WorkingArea.Height - 80f) / H);
         ScaleUi(previewScale ?? zoom);
@@ -228,7 +232,8 @@ sealed partial class Patcher : Form
         ShowTarget();
         reveal.Enabled = !busy && ready;
         bool selected = File.Exists(OriginalPath);
-        replace.Enabled = !busy && ready && selected;
+        replace.Enabled = !busy && ready && !held && selected;
+        UpdateSwitch();
         restore.Enabled = !busy && selected && File.Exists(Patch.Backup(OriginalPath));
         run.Text = ready ? "Launch patched copy" : "Create patched copy";
     }
@@ -275,22 +280,6 @@ sealed partial class Patcher : Form
         UpdateButtons();
     }
 
-    async Task Check()
-    {
-        Busy(true);
-        ready = false;
-        try
-        {
-            ready = await Task.Run(() => Patch.Ready(target));
-            bool older = !ready && await Task.Run(() => Patch.IsOutdated(PatchedPath));
-            Status(ready ? "Copy verified. Replacing the installed EXE will save a backup first."
-                 : older ? "This Play copy is an older Mimi build. Create patched copy updates it."
-                 : "Create a verified copy first. You can then replace the installed EXE.");
-        }
-        catch (Exception e) { Fail(e); }
-        finally { Busy(false); }
-    }
-
     async Task ApplyOrRun()
     {
         if (busy) return;
@@ -305,7 +294,7 @@ sealed partial class Patcher : Form
                     Status("Finish playing and close Americas Launcher first. Your session is still open.");
                     return;
                 }
-                if (!await Task.Run(() => Patch.Ready(target))) { ready = false; throw new IOException("The copy changed. Choose a fresh destination."); }
+                if (!await Task.Run(() => Patch.Playable(PatchedPath))) { ready = false; throw new IOException("The copy changed. Choose a fresh destination."); }
                 Log("Opening " + PatchedPath);
                 Process.Start(new ProcessStartInfo(PatchedPath) { WorkingDirectory = target, UseShellExecute = true });
                 busy = false;

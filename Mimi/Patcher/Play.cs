@@ -83,7 +83,7 @@ sealed partial class Patcher
         refreshRunners.Click += async (_,_) => { runnerList = null; await RefreshPlay(); };
         play.Click += async (_,_) => await StartLauncher(true);
         openLauncher.Click += async (_,_) => await StartLauncher(false);
-        viewLog.Click += (_,_) => ShowPage(2);
+        viewLog.Click += (_,_) => ShowPage(LogPage);
     }
 
     string Choice(string key) => choices.GetValueOrDefault(key, "");
@@ -141,7 +141,8 @@ sealed partial class Patcher
             string note;
             try
             {
-                if (Current(installed)) (exe, note) = (installed, "Installed copy");
+                if (copyReady && Patch.Held(copy)) (exe, note) = (copy, "Previous Play copy");
+                else if (Current(installed)) (exe, note) = (installed, "Installed copy");
                 else if (copyReady && Current(copy)) (exe, note) = (copy, "Play copy");
                 else if (Patch.IsOutdated(installed) || Patch.IsOutdated(copy)) note = "Older Mimi build. Update it on the Patcher tab first.";
                 else note = "Not patched yet. Create a patched copy on the Patcher tab.";
@@ -212,9 +213,13 @@ sealed partial class Patcher
         tip.SetToolTip(launcherInfo, launcherExe ?? launcherNote);
     }
 
-    async Task StartLauncher(bool game)
+    async Task StartLauncher(bool game, string? modId = null)
     {
-        if (busy || session != null) return;
+        if (busy || session != null)
+        {
+            if (modId != null) Status("Wait for the current task or close Americas Launcher before opening a mod.");
+            return;
+        }
         if (message.Text.Trim() != DiscordMessage.Load()) { Status("Save or clear your unsaved Discord message before playing."); return; }
         var runner = playRunner.SelectedItem as PlayRunner;
         if (game && runner == null) { Status("No runner found. Install one in Americas Launcher, then click Refresh."); return; }
@@ -224,9 +229,11 @@ sealed partial class Patcher
             if (Patch.Running() is { } open) { Status($"{open} is already running. Close it before starting again."); return; }
             await RefreshPlay();
             if (launcherExe is not { } exe || setup is not { } s) { Status(launcherNote); return; }
-            if (!await Task.Run(() => Patch.IsCurrent(exe))) { verified.Clear(); Status("The patched launcher changed. Check it on the Patcher tab."); return; }
+            if (!await Task.Run(() => modId == null ? Patch.Playable(exe) : Patch.IsCurrent(exe)))
+            { verified.Clear(); Status("Check the Play copy on the Patcher tab. Mods require the latest patch."); return; }
             if (game && !File.Exists(s.GameExe)) { Status("Choose the game EXE in Americas Launcher first. Use Open launcher only."); return; }
             var args = new List<string>();
+            if (modId != null) args.AddRange(["--mods", modId]);
             string mode = "";
             if (game)
             {

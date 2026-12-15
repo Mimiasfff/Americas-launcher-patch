@@ -5,6 +5,7 @@ using AmericasLauncher.Models;
 
 namespace AmericasLauncher.Controls;
 
+/// <summary>Picks the runner card for a runner and the dashed "Add Custom Runner" card for the list's last entry.</summary>
 public sealed class RunnerTemplateSelector : DataTemplateSelector
 {
     public DataTemplate? RunnerTemplate { get; set; }

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 namespace AmericasLauncher.Models;
 
+/// <summary>One setting of the Darner game's F1 menu that the launcher's own DLSS settings do not have.</summary>
 public sealed record NvOtherSetting(string Group, string Key, string Label, string Hint, (string Value, string Label)[] Values, bool IsText = false)
 {
+    /// <summary>The value the game uses when the settings file does not hold the key (the first value of its menu).</summary>
     public string Default => Values[0].Value;
 }
 
+/// <summary>Generated from the F1 menu of github.com/trustno1-coder/VIctory-NVIDIA (crates/victory-gpu/src/host/menu.rs).</summary>
 public static class NvOtherSettings
 {
     public static readonly NvOtherSetting[] All =

@@ -3,6 +3,7 @@ namespace AmericasLauncher.Models;
 
 public sealed record LarpCityHdr(bool Enable = false, int? PeakNits = null, int? PaperWhite = null, string? MonitorId = null, string? MonitorName = null)
 {
+    // LarpCity's launch.ps1 clears LARP_* before starting the game. hdr.rs also reads these aliases.
     public IReadOnlyDictionary<string, string?> Environment(bool? hdrActive = null, int? windowsWhite = null, int? windowsPeak = null)
     {
         var env = new Dictionary<string, string?>();

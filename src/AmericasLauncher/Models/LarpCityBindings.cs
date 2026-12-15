@@ -6,6 +6,7 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher.Models;
 
+// The controls.ini identifiers name Xbox buttons. The labels describe the actions in the game's default pad layout.
 internal sealed record LarpCityBinding(string Key, string Label, string Modern, string Classic, params string[] Aliases)
 {
     public string LegacyClassic { get; init; } = Classic;
@@ -105,6 +106,7 @@ internal sealed class LarpCityBindings
 
     private string? Stored(LarpCityBinding action)
     {
+        // Menu, View and flight bindings take precedence over their legacy aliases in the runner.
         if ((action.Key is "menu" or "view" || action.Key.StartsWith("flight_", StringComparison.Ordinal))
             && entries.TryGetValue(action.Key, out var canonical)) return canonical;
         foreach (var alias in action.Aliases)
@@ -126,6 +128,7 @@ internal sealed class LarpCityBindings
 
     public string Value(LarpCityBinding action) => Profile == "classic" ? action.ClassicFor(updatedFlightBindings) : Stored(action) ?? action.Modern;
 
+    // Compare the binding map on disk before replacing a preset. Rebuild only its keys, preserving unrelated options and comments.
     public void Save(string file, string profile, LarpCityBinding? edit = null, string? value = null, Action? beforeReplace = null)
     {
         if (profile is not ("modern" or "classic" or "custom")) throw new ArgumentException("Unknown controls profile.");
@@ -143,10 +146,12 @@ internal sealed class LarpCityBindings
             if (edit != null && Equivalent(actual.Value(edit), value!)) return text;
 
             var changes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["profile"] = profile };
+            // On first load the runner resolves this missing option against the original profile.
             if (!actual.entries.ContainsKey("keyboard_driving") && (Profile == "classic") != (profile == "classic"))
                 changes["keyboard_driving"] = Profile == "classic" ? "1" : "0";
             foreach (var action in Actions)
             {
+                // Materialize inherited Classic bindings before switching to Custom, including the aircraft keys.
                 if (profile == "custom" && Profile != "classic" && action != edit) continue;
                 foreach (var alias in action.Aliases) changes[alias] = null;
                 changes[action.Key] = action == edit ? value : profile switch
@@ -160,6 +165,7 @@ internal sealed class LarpCityBindings
         }, beforeReplace);
     }
 
+    // First name is the canonical controls.ini spelling for a captured Windows virtual key.
     private static readonly Dictionary<int, string> Names = new()
     {
         [0x01] = "MOUSE1 LMB LEFTMOUSE",

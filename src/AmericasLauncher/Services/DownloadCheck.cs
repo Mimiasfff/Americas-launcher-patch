@@ -7,10 +7,19 @@ using System.Windows;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// Checks a release download against the SHA-256 its publisher lists before anything is unpacked or run: GitHub
+/// states one for every release file, other sites may write it in the release notes. A file that does not match is
+/// refused. A file with no published hash is installed only if the player says so.
+/// A match shows that the file is the one the publisher released, not that the program is harmless.
+/// </summary>
 internal static class DownloadCheck
 {
+    /// <summary>Asks the player about a file that cannot be checked. Replaced in tests.</summary>
     internal static Func<string, string, bool> Confirm = AskPlayer;
 
+    /// <summary>Returns when <paramref name="content"/> may be installed; throws when it may not. Addresses that are not
+    /// a release download (save files, source archives) are left alone.</summary>
     public static async Task EnsureAsync(HttpClient http, string url, Stream content, CancellationToken ct = default)
     {
         if (!TryReleaseApi(url, out var api, out var file)) return;
@@ -29,6 +38,7 @@ internal static class DownloadCheck
             throw new InvalidDataException($"{file} was not installed: it could not be checked.");
     }
 
+    /// <summary>As <see cref="EnsureAsync"/> for a downloaded file, which is deleted when it is refused.</summary>
     public static async Task EnsureFileAsync(HttpClient http, string url, string path, CancellationToken ct = default)
     {
         try
@@ -43,6 +53,7 @@ internal static class DownloadCheck
         }
     }
 
+    /// <summary>The release behind a ".../owner/repo/releases/download/tag/file" address on GitHub or a Gitea site.</summary>
     internal static bool TryReleaseApi(string url, out string api, out string file)
     {
         api = file = "";
@@ -58,6 +69,8 @@ internal static class DownloadCheck
         return true;
     }
 
+    /// <summary>The asset's own digest, else the hashes the release notes give for this file (more than one when it was
+    /// uploaded again); empty when there is neither.</summary>
     internal static string[] PublishedHashes(string releaseJson, string file)
     {
         using var doc = JsonDocument.Parse(releaseJson);
@@ -73,6 +86,8 @@ internal static class DownloadCheck
         var notes = root.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String ? body.GetString()! : "";
         const string Hex = "(?<![0-9a-fA-F])([0-9a-fA-F]{64})(?![0-9a-fA-F])";
         var n = Regex.Escape(file);
+        // Only wording that ties the hash to this file: "name: hash", "| name | hash |", "name inside it <new line> hash",
+        // or a sha256sum line "hash  name". A hash that merely shares a sentence with the name is not used.
         var named = Regex.Matches(notes, $@"(?<![\w.\-]){n}[`*\s|:=]*(?:\([^)\r\n]*\)|inside it)?[`*\s|:=]*{Hex}", RegexOptions.IgnoreCase)
             .Concat(Regex.Matches(notes, $@"^[ \t`]*{Hex}[` \t]+\*?{n}[` \t\r]*$", RegexOptions.IgnoreCase | RegexOptions.Multiline))
             .Select(m => m.Groups[1].Value.ToLowerInvariant()).Distinct().ToArray();
@@ -90,6 +105,7 @@ internal static class DownloadCheck
             using var response = await http.SendAsync(request, ct);
             return response.IsSuccessStatusCode ? PublishedHashes(await response.Content.ReadAsStringAsync(ct), file) : [];
         }
+        // Offline, rate limited or an unreadable answer: the file counts as unchecked, never as passed.
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException) { return []; }
     }
 

@@ -11,6 +11,7 @@ public partial class MainWindow
     private static string JsonText(System.Text.Json.JsonElement el, string name) =>
         el.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() ?? "" : "";
 
+    /// <summary>The numbers of a tag: "v2026.12.03.01" gives 2026, 12, 3, 1. Anything after a "-" (such as "-test") is not counted.</summary>
     private static int[] VersionNumbers(string tag)
     {
         var core = tag.TrimStart('v', 'V');
@@ -39,6 +40,10 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// Install old: shows the three bundled versions, then every other release of the Darner releases page.
+    /// Clicking one downloads its darner.exe into a folder the user picks.
+    /// </summary>
     private async Task ShowNvidiaOldReleasesAsync()
     {
         if (_nvidiaBusy || _nvidiaRunning) return;
@@ -59,6 +64,7 @@ public partial class MainWindow
         }
         if (warning != null)
             LocBox.Show("Could not load the other releases from the release page: " + warning, "Install old", MessageBoxButton.OK, MessageBoxImage.Warning);
+        // Newest first by the version numbers; the "-test" suffix is ignored for the order.
         releases = releases.OrderByDescending(r => VersionNumbers(r.Tag), VersionComparer.Instance).ToList();
 
         var win = NewDialog("Install an older version", 520, 560);

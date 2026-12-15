@@ -6,11 +6,19 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+/// <summary>
+/// Custom Runners from a GitHub repository that publishes releases. Besides Update Source and Build, the Launch page
+/// offers Install Release: the release's Windows zip or exe is downloaded into the runner's release folder
+/// (RunnerService.InstallReleaseAsync) and Launch Game starts it, with nothing built. Check for updates compares the
+/// installed release with the latest one. Whichever was installed last, the release or a build, is what Launch starts.
+/// </summary>
 public partial class MainWindow
 {
+    /// <summary>The releases last read for each Custom Runner: its URL at the time, when, and the list.</summary>
     private readonly Dictionary<string, (string Url, DateTime At, IReadOnlyList<GitHubReleases.Release> List)> _customReleases =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The releases of a Custom Runner, read again after 10 minutes, after a URL change, or with <paramref name="force"/>.</summary>
     private async Task<IReadOnlyList<GitHubReleases.Release>> CustomReleasesAsync(RunnerProfile p, bool force = false)
     {
         if (!p.IsCustom || string.IsNullOrWhiteSpace(p.GitUrl)) return Array.Empty<GitHubReleases.Release>();
@@ -22,18 +30,24 @@ public partial class MainWindow
         return list;
     }
 
+    /// <summary>True when the last read of this Custom Runner's releases found one the launcher can install.</summary>
     private bool CustomHasReleases(RunnerProfile? p) =>
         p is { IsCustom: true } && _customReleases.TryGetValue(p.Id, out var c) && c.Url == p.GitUrl
         && c.List.Any(r => r.Usable != null);
 
+    /// <summary>Reads the releases in the background; the card's buttons follow once the answer is there.</summary>
     private async Task LoadCustomReleasesAsync(RunnerProfile p, bool force = false)
     {
         if (!p.IsCustom) return;
         try { await CustomReleasesAsync(p, force); }
-        catch {   }
+        catch { /* offline or rate-limited: the card offers what it offered before */ }
         if (ReferenceEquals(Selected, p)) UpdateRunnerLegendAndButtons(p);
     }
 
+    /// <summary>
+    /// The Install Release button: shown on a Custom Runner whose repository has releases with a Windows zip or exe,
+    /// or that has a release installed. Called from the Launch page's button update (ApplyPageRunnerUi).
+    /// </summary>
     private void ApplyCustomReleaseButton()
     {
         if (CustomReleaseButton == null) return;
@@ -51,6 +65,7 @@ public partial class MainWindow
         SyncCustomReleaseButton();
     }
 
+    /// <summary>Off while a job or a game runs, like Update Source and Build.</summary>
     private void SyncCustomReleaseButton()
     {
         if (CustomReleaseButton != null)
@@ -72,6 +87,7 @@ public partial class MainWindow
         CustomReleaseMenu.IsOpen = true;
     }
 
+    /// <summary>The latest release: stable, or the newest of any kind when a pre-release is installed (or there is no stable one).</summary>
     private async void CustomReleaseLatest_Click(object sender, RoutedEventArgs e)
     {
         CustomReleaseMenu.IsOpen = false;
@@ -94,6 +110,7 @@ public partial class MainWindow
         await InstallCustomReleaseAsync(p, latest);
     }
 
+    /// <summary>Choose a release: every release with a Windows zip or exe, pre-releases included.</summary>
     private async void CustomReleasePick_Click(object sender, RoutedEventArgs e)
     {
         CustomReleaseMenu.IsOpen = false;
@@ -174,12 +191,16 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// The version line and pill of a Custom Runner that runs its installed release: the release, and whether a newer
+    /// one is out. Returns false when the runner does not run a release (the git check applies then).
+    /// </summary>
     private async Task<bool> RefreshReleaseVersionAsync(RunnerProfile profile, int ticket)
     {
         if (!profile.IsCustom || !RunnerService.UsesRelease(profile) || RunnerService.ReadRelease(profile) is not { } rel)
             return false;
         VersionText.Text = $"Release: {rel.Tag}" + (rel.Prerelease ? " (pre-release)" : "");
-        SetStatus("Checking for updates...", ThemeBrushes.Get("Text.StatusIdle"));
+        SetStatus("Checking for updates...", "Text.StatusIdle");
         var status = await _runners.CheckForUpdateAsync(profile);
         if (ticket != _refreshCounter) return true;
         SyncCardInstallState(profile, installed: true,
@@ -188,18 +209,19 @@ public partial class MainWindow
         switch (status)
         {
             case UpdateStatus.UpToDate:
-                SetStatus("Up to date", ThemeBrushes.Get("Status.SuccessVivid"));
+                SetStatus("Up to date", "Status.SuccessVivid");
                 break;
             case UpdateStatus.UpdateAvailable:
-                SetStatus("New release available", ThemeBrushes.Get("Status.WarningVivid"));
+                SetStatus("New release available", "Status.WarningVivid");
                 break;
             default:
-                SetStatus("Could not check for updates", ThemeBrushes.Get("Text.StatusIdle"));
+                SetStatus("Could not check for updates", "Text.StatusIdle");
                 break;
         }
         return true;
     }
 
+    /// <summary>Check for updates on a Custom Runner: reads the releases again, checks, and says in the log what it found.</summary>
     private async Task CheckCustomRunnerAsync(RunnerProfile p)
     {
         IReadOnlyList<GitHubReleases.Release> releases = Array.Empty<GitHubReleases.Release>();
@@ -210,7 +232,7 @@ public partial class MainWindow
 
         var installed = RunnerService.ReadRelease(p);
         var latest = GitHubReleases.Latest(releases, installed?.Prerelease ?? false);
-        if (latest == null) return;
+        if (latest == null) return;   // no releases: the git check said it in the pill
         if (installed is { Active: true })
             Log(string.Equals(latest.Tag, installed.Tag, StringComparison.OrdinalIgnoreCase)
                 ? $"{p.Name}: up to date (release {installed.Tag})."

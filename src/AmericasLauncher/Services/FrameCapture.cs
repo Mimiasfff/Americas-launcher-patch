@@ -7,6 +7,7 @@ using System.Text;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>Optional timed captures using a PresentMon console executable chosen for this run.</summary>
 internal static class FrameCapture
 {
     internal sealed record Target(string Label, string Path, int Pid, DateTime Started)
@@ -14,6 +15,8 @@ internal static class FrameCapture
         public override string ToString() => $"{Label}  ·  PID {Pid}";
     }
 
+    // The runner may be a child of cmd or PowerShell. Never measure that shell or
+    // decide that an unrelated process with a matching executable name is the game.
     internal static List<Target> Find(string label, string path)
     {
         var targets = new List<Target>();
@@ -28,7 +31,7 @@ internal static class FrameCapture
                         targets.Add(new(label, path, process.Id, process.StartTime.ToUniversalTime()));
                 }
                 catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException)
-                {   }
+                { /* Exited or unreadable. */ }
             }
         }
         return targets;
@@ -68,6 +71,7 @@ internal static class FrameCapture
         token.ThrowIfCancellationRequested();
         var session = "AmericasLauncher-" + Guid.NewGuid().ToString("N");
         var start = Command(tool, target.Pid, duration, session);
+        // The optional stop command must refer to exactly the same executable.
         using var held = File.Open(tool, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (!IsCurrent(target)) throw new InvalidOperationException();
         using var process = Process.Start(start) ?? throw new InvalidOperationException();
@@ -90,6 +94,7 @@ internal static class FrameCapture
             data.Position = 0;
             using var reader = new StreamReader(data, Encoding.UTF8, true);
             var report = await Task.Run(() => FrameReport.Read(reader, target.Pid, token), token);
+            // An early game exit must not silently produce a short benchmark.
             if (report.Seconds < duration * 0.95 || report.Seconds > duration * 1.05)
                 throw new InvalidDataException();
             return report;
@@ -98,6 +103,8 @@ internal static class FrameCapture
         {
             if (!process.HasExited)
             {
+                // Target only the unique session started above. The game and any
+                // concurrent PresentMon instances belong to the player.
                 try
                 {
                     using var stop = Process.Start(Command(tool, target.Pid, duration, session, stop: true));

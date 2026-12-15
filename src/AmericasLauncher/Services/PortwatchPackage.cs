@@ -8,6 +8,7 @@ namespace AmericasLauncher.Services;
 
 internal sealed record PortwatchRunner(string Build, string Name, string Exe, string? Mods, bool AllowPlugins = true)
 {
+    // VISE loads plugins/scripts next to the executable. A runner's mods directory may be elsewhere.
     internal string Destination(string relative)
     {
         if (!Path.IsPathFullyQualified(Exe) || !File.Exists(Exe))
@@ -20,6 +21,7 @@ internal sealed record PortwatchRunner(string Build, string Name, string Exe, st
         string area = slash < 0 ? "" : relative[..slash].ToLowerInvariant();
         string name = relative[(slash + 1)..];
         string ext = Path.GetExtension(name).ToLowerInvariant();
+        // Proxy DLLs belong beside the executable and often replace a loader. Never infer a mods layout for them.
         if (Path.GetFileName(name).ToLowerInvariant() is "hid.dll" or "dinput8.dll" or "dxgi.dll" or "d3d12.dll"
             or "d3d11.dll" or "winmm.dll" or "version.dll" or "xinput1_3.dll" or "xinput1_4.dll" or "dsound.dll"
             or "winhttp.dll" or "wininet.dll" or "vcruntime140.dll" or "d3dcompiler_47.dll" or "vise_core.dll")
@@ -65,6 +67,7 @@ internal sealed record PortwatchRunner(string Build, string Name, string Exe, st
         new("This package needs a custom setup. Open the creator’s page for installation instructions.");
 }
 
+/// <summary>Inspect the entire release in temporary files before asking to create anything under a runner.</summary>
 internal sealed class PortwatchPackage : IDisposable
 {
     private sealed record Part(string Relative, string Target, FileStream Content);
@@ -110,6 +113,8 @@ internal sealed class PortwatchPackage : IDisposable
                 ValidatePath(assetName);
                 package.Add(assetName, output => file.CopyTo(output));
             }
+            // Every data folder must accompany an entry point in the same area. A lone nested
+            // DLL or an unrelated configuration directory is not an installable mod.
             var roots = package._parts.Select(p => Area(p.Relative)).Distinct().ToArray();
             if (roots.Length == 0 || roots.Any(area => !package._parts.Any(p =>
                     Area(p.Relative) == area && IsCode(p.Relative) && p.Relative.Count(c => c == '/') <= 1)))
@@ -155,6 +160,7 @@ internal sealed class PortwatchPackage : IDisposable
             if (!directory) files.Add((entry, path));
         }
 
+        // A release often has one versioned wrapper folder. Never flatten arbitrary subdirectories.
         string prefix = files.Count == 0 ? "" : files[0].Path.Split('/')[0] + "/";
         if (prefix.ToLowerInvariant() is "bin/" or "mods/" or "plugins/" or "scripts/" or "larp/" ||
             !files.All(x => x.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
@@ -233,6 +239,7 @@ internal sealed class PortwatchPackage : IDisposable
         }
     }
 
+    // The launcher re-resolves the selected runner both after confirmation and before publishing the staged files.
     internal void Install(Func<PortwatchRunner?> current, CancellationToken token)
     {
         var staged = new List<(string Temp, string Target)>();
@@ -278,7 +285,7 @@ internal sealed class PortwatchPackage : IDisposable
             {
                 token.ThrowIfCancellationRequested();
                 CheckFree(target);
-                File.Move(temp, target);
+                File.Move(temp, target); // No overwrite, including files created after the preview.
                 added.Push(target);
             }
         }

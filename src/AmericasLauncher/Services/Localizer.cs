@@ -12,6 +12,12 @@ using System.Windows.Threading;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// Launcher language. The interface text is written in English in XAML and in code; this class
+/// swaps it for the translation on screen: <see cref="T"/> translates one string, and <see cref="ApplyAll"/> walks every open
+/// window and translates the text it finds (it keeps the English original, so switching back restores it). While a translation is
+/// on, a timer repeats the walk so text that code sets later is translated too. Logs and release notes stay in English.
+/// </summary>
 public static partial class Localizer
 {
     public const string English = "en";
@@ -35,14 +41,17 @@ public static partial class Localizer
     public const string Dutch = "nl";
     public const string SimplifiedChineseRegion = "zh-CN";
 
+    /// <summary>True while a language other than English is on.</summary>
     public static bool Translating => Language != English;
 
     public static bool RightToLeft => Language is Persian or Arabic;
 
+    /// <summary>The language tag of the window while a right-to-left language is on (shaping, line breaking and fonts).</summary>
     private static string RightToLeftTag => Language == Arabic ? "ar" : "fa-IR";
 
     public static string Language { get; private set; } = English;
 
+    // ---------------------------------------------------------------- translation
 
     private static readonly Dictionary<string, string> Exact = new(StringComparer.OrdinalIgnoreCase);
     private static readonly List<(Regex Pattern, string Target, int Specificity)> Patterns = new();
@@ -50,6 +59,7 @@ public static partial class Localizer
     private static readonly Regex Placeholder = new(@"\{(n?)(\d)\}", RegexOptions.CultureInvariant);
     private static string _loadedFor = "";
 
+    // The translation table of the selected language, read again when the language changes.
     private static void Load()
     {
         if (_loadedFor == Language) return;
@@ -86,6 +96,8 @@ public static partial class Localizer
             if (at < 0) continue;
             Add(line[..at], line[(at + 5)..]);
         }
+        // A shorter pattern such as "Installed: {0}" must not swallow a longer
+        // message that also includes an update, a version, or a warning.
         if (Language is Persian or Arabic or Thai or Ukrainian or Romanian or TraditionalChinese or Catalan or Galician)
             Patterns.Sort((left, right) => right.Specificity.CompareTo(left.Specificity));
     }
@@ -110,6 +122,7 @@ public static partial class Localizer
             Placeholder.Replace(english, "").Length));
     }
 
+    /// <summary>The text in the current language (the text itself when it has no translation or the language is English).</summary>
     public static string T(string text)
     {
         if (!Translating || string.IsNullOrEmpty(text)) return text;
@@ -122,6 +135,7 @@ public static partial class Localizer
     {
         if (Exact.TryGetValue(s, out var exact)) return MatchCase(s, exact);
 
+        // The same text with spaces around it.
         var trimmed = s.Trim();
         if (trimmed.Length > 0 && trimmed.Length != s.Length)
         {
@@ -142,10 +156,13 @@ public static partial class Localizer
                 var g = m.Groups["g" + p.Groups[2].Value];
                 if (!g.Success) return p.Value;
                 var value = Translate(g.Value);
+                // Keep paths, version numbers and other inserted values in their own
+                // bidirectional context when they appear in right-to-left sentences.
                 return RightToLeft ? "\u2068" + value + "\u2069" : value;
             });
         }
 
+        // A text of several lines: each line on its own.
         if (s.Contains('\n'))
         {
             var lines = s.Split('\n');
@@ -166,6 +183,7 @@ public static partial class Localizer
         return s;
     }
 
+    // Text that was all capitals in English (a label shown in capitals) stays in capitals.
     private static string MatchCase(string source, string translation)
     {
         var hasLetter = false;
@@ -177,6 +195,7 @@ public static partial class Localizer
         return hasLetter ? translation.ToUpperInvariant() : translation;
     }
 
+    // ---------------------------------------------------------------- the screen
 
     private sealed class Slot { public string? Original; public string? Shown; }
     private sealed class Entry { public readonly Slot[] Slots = { new(), new(), new(), new(), new() }; }
@@ -184,6 +203,7 @@ public static partial class Localizer
     private static readonly ConditionalWeakTable<object, Entry> Entries = new();
     private static DispatcherTimer? _timer;
 
+    /// <summary>Sets the language and updates every open window. Translations use a timer for text set later.</summary>
     public static void SetLanguage(string language)
     {
         Language = language switch
@@ -228,10 +248,15 @@ public static partial class Localizer
         }
     }
 
+    /// <summary>One pass in this many while no launcher window is in front (about 2 s at 300 ms).</summary>
     private const int IdleEvery = 7;
     private static int _idleTicks;
     private static bool _activationHooked;
 
+    // A pass walks the logical and visual trees of every open window. One every 300 ms cost 10-14 % of a CPU core
+    // with the launcher idle and Spanish on (measured on v2.5.1 and v2.5.2), also while a game runs in front of it.
+    // With no launcher window in front, one pass in IdleEvery is enough. A minimized or hidden launcher shows no
+    // text, so it is skipped. Activating a window translates it at once (OnActivated).
     private static void OnTick(object? sender, EventArgs e)
     {
         if (!AnyWindowShown(out var active)) return;
@@ -244,6 +269,7 @@ public static partial class Localizer
         if (Translating) ApplyAll();
     }
 
+    /// <summary>Whether any launcher window is on screen (visible, not minimized); <paramref name="active"/> if one is in front.</summary>
     private static bool AnyWindowShown(out bool active)
     {
         active = false;
@@ -269,6 +295,7 @@ public static partial class Localizer
             Apply(window);
     }
 
+    /// <summary>Translates (or, in English, restores) the text under <paramref name="root"/>.</summary>
     public static void Apply(DependencyObject root)
     {
         if (root is Window window)
@@ -279,21 +306,28 @@ public static partial class Localizer
                 window.SetCurrentValue(FrameworkElement.LanguageProperty, System.Windows.Markup.XmlLanguage.GetLanguage(RightToLeftTag));
             else if (window.Language.IetfLanguageTag is "fa-IR" or "ar")
                 window.ClearValue(FrameworkElement.LanguageProperty);
+            // Arabic keeps Western digits: otherwise dates, versions and sizes mix two kinds of digits.
             if (Language == Arabic)
                 window.SetCurrentValue(NumberSubstitution.SubstitutionProperty, NumberSubstitutionMethod.European);
             else if (NumberSubstitution.GetSubstitution(window) == NumberSubstitutionMethod.European)
                 window.ClearValue(NumberSubstitution.SubstitutionProperty);
         }
         try { Walk(root, new HashSet<DependencyObject>()); }
-        catch {   }
+        catch { /* the interface must never break over a translation */ }
     }
 
     private static void Walk(DependencyObject d, HashSet<DependencyObject> seen)
     {
         if (!seen.Add(d)) return;
-        if (d is AmericasLauncher.Controls.AnsiLogBox || d is FrameworkElement { Name: "ReleaseNotesPanel" }) return;
+        // These are third-party output and the original release notes, not launcher UI.
+        if (d is AmericasLauncher.Controls.AnsiLogBox or AmericasLauncher.Controls.PathChip || d is FrameworkElement { Name: "ReleaseNotesPanel" }) return;
+        // Product names that a lower-case entry would otherwise respell (matching ignores case).
+        if (d is TextBlock { Tag: "ProperName" }) return;
+        // One control that can't be translated must not stop the walk: the controls after it would keep the old language.
         try { Handle(d); }
-        catch {   }
+        catch { /* the interface must never break over a translation */ }
+        // The children are copied first: setting a Run's text changes the inline collection being enumerated, which
+        // threw and ended the walk there. Switching back to English runs one pass only, so later pages kept the old language.
         foreach (var child in LogicalTreeHelper.GetChildren(d).Cast<object>().ToArray())
             if (child is DependencyObject c) Walk(c, seen);
         if (d is Visual or System.Windows.Media.Media3D.Visual3D)
@@ -305,6 +339,7 @@ public static partial class Localizer
 
     private static void Handle(DependencyObject d)
     {
+        // Text set by code or binding is set with SetCurrentValue, so a binding stays in place.
         if (d is TextBlock tb && (tb.ReadLocalValue(TextBlock.TextProperty) != DependencyProperty.UnsetValue || FromTemplate(tb) || Language == Thai || Entries.TryGetValue(tb, out _)))
         {
             var t = Next(tb, 0, tb.Text);
@@ -316,6 +351,8 @@ public static partial class Localizer
             if (t != null) run.SetCurrentValue(Run.TextProperty, t);
         }
 
+        // Drop-down entries are translated too. The closed box keeps a copy of the selected entry, so it is
+        // refreshed after a change; otherwise it would keep showing the item's old English text.
         if (d is ComboBox combo)
         {
             var changed = false;
@@ -351,6 +388,10 @@ public static partial class Localizer
         }
     }
 
+    /// <summary>
+    /// Text written in a DataTemplate or ControlTemplate, such as the labels and bound values of the Port Status cards.
+    /// WPF stores it on the template, not on the TextBlock, so ReadLocalValue reports it as unset.
+    /// </summary>
     private static bool FromTemplate(TextBlock tb) =>
         DependencyPropertyHelper.GetValueSource(tb, TextBlock.TextProperty).BaseValueSource
             is BaseValueSource.ParentTemplate or BaseValueSource.ParentTemplateTrigger;
@@ -358,6 +399,7 @@ public static partial class Localizer
     private static readonly MethodInfo? UpdateSelectionBoxItem =
         typeof(ComboBox).GetMethod("UpdateSelectionBoxItem", BindingFlags.Instance | BindingFlags.NonPublic);
 
+    /// <summary>Makes the closed box show the translated copy of the selected entry.</summary>
     private static void RefreshSelectionBox(ComboBox combo)
     {
         try
@@ -365,11 +407,12 @@ public static partial class Localizer
             if (UpdateSelectionBoxItem != null) UpdateSelectionBoxItem.Invoke(combo, null);
             else combo.Items.Refresh();
         }
-        catch {   }
+        catch { /* the interface must never break over a translation */ }
     }
 
     private static Dictionary<string, string>? _toEnglish;
 
+    // Every translated text of the translation tables, mapped to its English original (exact entries only).
     private static string ToEnglish(string text)
     {
         if (_toEnglish == null)
@@ -396,14 +439,22 @@ public static partial class Localizer
         return text[..lead] + original + text[(text.Length - trail)..];
     }
 
+    /// <summary>
+    /// The text to show for one property, or null when it already shows it. A property is remembered by its English original;
+    /// text that code changed since the last pass is a new original.
+    /// </summary>
     private static string? Next(object owner, int slot, string? current)
     {
         if (string.IsNullOrEmpty(current)) return null;
+        // Back in English: any text still in another language's translation goes back to its English original.
+        // This does not depend on what was remembered for the control, so nothing is left in the old language.
         if (!Translating)
         {
+            // The remembered English original also restores text with placeholders, which the exact map cannot reverse.
             if (Entries.TryGetValue(owner, out var back) && back.Slots[slot].Original is { } original)
                 return original == current ? null : original;
             var english = ToEnglish(current);
+            // A word that is the same in English and its translation (Gamma) is not a change: keep a label's own letter case.
             return string.Equals(english, current, StringComparison.OrdinalIgnoreCase) ? null : english;
         }
         if (!Entries.TryGetValue(owner, out var entry))
@@ -420,6 +471,7 @@ public static partial class Localizer
     }
 }
 
+/// <summary>A message box in the launcher's theme, with the text and title in the launcher language.</summary>
 public static class LocBox
 {
     public static MessageBoxResult Show(string text, string caption, MessageBoxButton button, MessageBoxImage icon) =>

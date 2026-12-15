@@ -19,6 +19,7 @@ public partial class MainWindow
         var file = new[] { root, Path.Combine(folder, "data", "7952987A", "controls.ini"),
             Path.Combine(folder, "bin", "controls.ini"), Path.Combine(title, "controls.ini") }.FirstOrDefault(File.Exists) ?? root;
         var example = Path.Combine(folder, "controls.example.ini");
+        // F10 writes the runner's in-memory copy of the entire file.
         void RequireGameClosed()
         {
             if (CnfGameRunning(folder))
@@ -114,6 +115,7 @@ public partial class MainWindow
             }
         }
 
+        // Keep package-specific and future entries available even when their actions have no built-in label.
         foreach (var group in active.Concat(samples).Where(r => !seen.Contains(r.Key)).GroupBy(r => r.Key, StringComparer.OrdinalIgnoreCase))
         {
             var key = group.Key;

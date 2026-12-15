@@ -12,6 +12,12 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+/// <summary>
+/// Auto Mod Installer (Mods page): GTA6 Custom Radio (kunaiss/GTA-6-Custom-Radio-Station). The release zip's own
+/// installer does the install, as the author describes it: Install-GTA6-Custom-Radio.cmd /install "&lt;runner folder&gt;"
+/// (adds /skipvise when VISE is already there). Files go to the plugins folder beside the runner's EXE. Delete runs
+/// the installer's /uninstall, which keeps your music and settings. VISE is removed too when no other mod uses it.
+/// </summary>
 public partial class MainWindow
 {
     private const string RadioApi = "https://api.github.com/repos/kunaiss/GTA-6-Custom-Radio-Station/releases/latest";
@@ -22,19 +28,25 @@ public partial class MainWindow
     private const string RadioAsi = "gta6-custom-radio.asi";
     private const string RadioDataName = "gta6-custom-radio";
 
-    private string? _radioLatestTag;
+    private string? _radioLatestTag;   // null until "Check for updates" (or Install) has read the release
     private string? _radioLatestUrl;
     private bool _radioBusy;
 
+    /// <summary>
+    /// The runners the author's installer recognizes that the launcher knows: the larp runners and Vodka. MiniXS is
+    /// not on the installer's list, so it is not offered.
+    /// </summary>
     private List<KeroseneTarget> RadioTargets() =>
         KeroseneTargets().Where(t => t.Kind == KeroseneService.Kind.Larp && !t.ByName).ToList();
 
+    /// <summary>The folder the mod's plugins folder sits in: beside the runner's EXE (larp keeps its EXE in bin).</summary>
     private static string? RadioExeDir(KeroseneTarget t)
     {
         var folder = t.Folder();
         return string.IsNullOrWhiteSpace(folder) ? null : Path.GetDirectoryName(Path.Combine(folder, t.Exe));
     }
 
+    /// <summary>The runners the mod is installed for: the .asi is in their plugins folder.</summary>
     private List<(KeroseneTarget T, string ExeDir)> RadioInstalledRows()
     {
         var rows = new List<(KeroseneTarget, string)>();
@@ -71,6 +83,7 @@ public partial class MainWindow
             : $"Up to date ({_radioLatestTag}).";
     }
 
+    /// <summary>Reads the tag and the zip's download URL of one release. The URL is empty when the release has no zip.</summary>
     private static (string Tag, string Url) RadioReadRelease(System.Text.Json.JsonElement release)
     {
         var tag = JsonText(release, "tag_name");
@@ -85,6 +98,7 @@ public partial class MainWindow
         return (tag, "");
     }
 
+    /// <summary>Reads the newest release. Returns false (with a message) when it cannot.</summary>
     private async Task<bool> RadioFetchLatestAsync()
     {
         try
@@ -102,11 +116,12 @@ public partial class MainWindow
         {
             _radioLatestTag = null;
             _radioLatestUrl = null;
-            LocBox.Show("Could not read the GTA6 Custom Radio release page: " + ex.Message, "GTA6 Custom Radio", MessageBoxButton.OK, MessageBoxImage.Warning);
+            LocBox.Show("Could not read the Vise Mod + Custom Radio release page: " + ex.Message, "Vise Mod + Custom Radio", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
     }
 
+    /// <summary>Reads up to 30 releases that have the zip, newest first.</summary>
     private static async Task<List<(string Tag, string Url)>> RadioFetchReleasesAsync()
     {
         var list = new List<(string Tag, string Url)>();
@@ -135,6 +150,7 @@ public partial class MainWindow
     private void RadioGitHub_Click(object sender, RoutedEventArgs e) =>
         AmericasLauncher.Services.ExternalLink.Open(RadioPage);
 
+    /// <summary>Opens the music folder of the first runner it is installed for (created when missing).</summary>
     private void RadioMusic_Click(object sender, RoutedEventArgs e)
     {
         var installed = RadioInstalledRows();
@@ -147,18 +163,26 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            LocBox.Show("Could not open the music folder: " + ex.Message, "GTA6 Custom Radio", MessageBoxButton.OK, MessageBoxImage.Warning);
+            LocBox.Show("Could not open the music folder: " + ex.Message, "Vise Mod + Custom Radio", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
+    /// <summary>Delete: the installer's own /uninstall for each runner (keeps music and settings), then VISE where no other mod uses it.</summary>
     private void RadioDelete_Click(object sender, RoutedEventArgs e)
     {
         if (_radioBusy) return;
         var installed = RadioInstalledRows();
         if (installed.Count == 0) return;
-        if (LocBox.Show("Remove GTA6 Custom Radio from: " + string.Join(", ", installed.Select(r => r.T.Name)) +
-                "? Your music and settings are kept. VISE stays installed. Close the game first.",
-                "GTA6 Custom Radio", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        var plan = ViseRemovalPlan(installed.Select(r => (r.T, r.T.Folder()!)).ToList());
+        var viseGone = plan.Where(p => p.Remove).Select(p => p.T.Name).ToList();
+        var viseKept = plan.Where(p => !p.Remove).ToList();
+        var text = "Remove Vise Mod + Custom Radio from: " + string.Join(", ", installed.Select(r => r.T.Name)) +
+            "? Your music and settings are kept.";
+        if (viseGone.Count > 0) text += " VISE is removed too from: " + string.Join(", ", viseGone) + ".";
+        foreach (var k in viseKept)
+            text += $" VISE stays in {k.T.Name}, because other mods use it: " + string.Join(", ", k.Others) + ".";
+        text += " Close the game first.";
+        if (LocBox.Show(text, "Vise Mod + Custom Radio", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
         _ = RadioUninstallAsync(installed.Select(r => (r.T, r.T.Folder()!)).ToList());
     }
@@ -177,16 +201,31 @@ public partial class MainWindow
         {
             _radioBusy = false;
             RefreshRadioPanel();
-            LocBox.Show("Could not get the GTA6 Custom Radio installer to remove it: " + ex.Message, "GTA6 Custom Radio", MessageBoxButton.OK, MessageBoxImage.Warning);
+            LocBox.Show("Could not get the Vise Mod + Custom Radio installer to remove it: " + ex.Message, "Vise Mod + Custom Radio", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+        var calls = rows.Select(r => (Script: Path.Combine(pkg!, RadioInstaller), Args: new[] { "/uninstall", r.Folder })).ToList();
+        var viseRemove = ViseRemovalPlan(rows).Where(p => p.Remove).ToList();
+        if (viseRemove.Count > 0)
+        {
+            try
+            {
+                var viseScript = await ViseUninstallerAsync();
+                foreach (var p in viseRemove) calls.Add((viseScript, new[] { "/uninstall", p.Folder }));
+            }
+            catch (Exception ex)
+            {
+                Log($"[Radio] VISE was not removed: {ex.Message}");
+                LocBox.Show("VISE was not removed, because its installer could not be downloaded: " + ex.Message, "Vise Mod + Custom Radio", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
         _radioBusy = false;
-        var cmds = rows.Select(r => new[] { "/uninstall", r.Folder }).ToList();
         foreach (var r in rows) _config.RadioInstalled.Remove(r.T.Name);
         _configService.Save(_config);
-        RadioRun(pkg!, cmds, "Remove GTA6 Custom Radio", "Running the GTA6 Custom Radio uninstaller...");
+        RadioRunCalls(calls, pkg!, "Remove Vise Mod + Custom Radio", "Running the Vise Mod + Custom Radio uninstaller...");
     }
 
+    /// <summary>Asks which runner(s) to install into. Installed runners start checked. Null when cancelled.</summary>
     private List<(KeroseneTarget T, string Folder)>? RadioAskRunners()
     {
         var rows = new List<(KeroseneTarget T, string Folder, CheckBox Box)>();
@@ -207,19 +246,19 @@ public partial class MainWindow
         if (rows.Count == 0)
         {
             LocBox.Show("No larp or Vodka runner with its game exe was found. Set the runner's folder first (under its Play button).",
-                "GTA6 Custom Radio", MessageBoxButton.OK, MessageBoxImage.Information);
+                "Vise Mod + Custom Radio", MessageBoxButton.OK, MessageBoxImage.Information);
             return null;
         }
 
         var ok = new Button { Content = "Install", Style = (Style)FindResource("PatriotBlueButton"), Padding = new Thickness(18, 8, 18, 8), IsDefault = true };
         var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("SecondaryButton"), Padding = new Thickness(18, 8, 18, 8), IsCancel = true };
-        var win = NewDialog("GTA6 Custom Radio", 480, 200 + rows.Count * 36);
+        var win = NewDialog("Vise Mod + Custom Radio", 480, 200 + rows.Count * 36);
         var picked = false;
         ok.Click += (_, _) =>
         {
             if (rows.All(r => r.Box.IsChecked != true))
             {
-                LocBox.Show(win, "Choose at least one runner.", "GTA6 Custom Radio", MessageBoxButton.OK, MessageBoxImage.Information);
+                LocBox.Show(win, "Choose at least one runner.", "Vise Mod + Custom Radio", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             picked = true;
@@ -239,6 +278,7 @@ public partial class MainWindow
         RadioInstallMenu.IsOpen = true;
     }
 
+    /// <summary>Install: the newest release.</summary>
     private async void RadioInstallLatest_Click(object sender, RoutedEventArgs e)
     {
         RadioInstallMenu.IsOpen = false;
@@ -255,6 +295,7 @@ public partial class MainWindow
         await RadioInstallAsync(_radioLatestTag!, _radioLatestUrl!);
     }
 
+    /// <summary>Install old: the user picks an earlier release, then the runners, then it is installed.</summary>
     private async void RadioInstallOld_Click(object sender, RoutedEventArgs e)
     {
         RadioInstallMenu.IsOpen = false;
@@ -266,7 +307,7 @@ public partial class MainWindow
         try { releases = await RadioFetchReleasesAsync(); }
         catch (Exception ex)
         {
-            LocBox.Show("Could not read the GTA6 Custom Radio releases: " + ex.Message, "GTA6 Custom Radio", MessageBoxButton.OK, MessageBoxImage.Warning);
+            LocBox.Show("Could not read the Vise Mod + Custom Radio releases: " + ex.Message, "Vise Mod + Custom Radio", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         finally
@@ -276,7 +317,7 @@ public partial class MainWindow
         }
         if (releases.Count == 0)
         {
-            LocBox.Show("No GTA6 Custom Radio release with " + RadioZip + " was found.", "GTA6 Custom Radio", MessageBoxButton.OK, MessageBoxImage.Information);
+            LocBox.Show("No Vise Mod + Custom Radio release with " + RadioZip + " was found.", "Vise Mod + Custom Radio", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -285,9 +326,10 @@ public partial class MainWindow
         await RadioInstallAsync(tag, url);
     }
 
+    /// <summary>Lists the releases, one button each. Returns the picked release, or nulls when closed.</summary>
     private (string? Tag, string? Url) RadioPickRelease(List<(string Tag, string Url)> releases)
     {
-        var win = NewDialog("Install an older GTA6 Custom Radio", 520, 560);
+        var win = NewDialog("Install an older Vise Mod + Custom Radio", 520, 560);
         string? pickedTag = null, pickedUrl = null;
         var stack = new StackPanel();
         foreach (var (tag, url) in releases)
@@ -312,13 +354,17 @@ public partial class MainWindow
         var close = new Button { Content = "Close", Style = (Style)FindResource("SecondaryButton"), Padding = new Thickness(18, 8, 18, 8), IsCancel = true };
         win.Content = DialogLayout(new UIElement[]
         {
-            Txt("Choose a GTA6 Custom Radio version to download:", 14, "Text.Heading"),
+            Txt("Choose a Vise Mod + Custom Radio version to download:", 14, "Text.Heading"),
             new ScrollViewer { Content = stack, Height = 410, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
         }, close);
         win.ShowDialog();
         return (pickedTag, pickedUrl);
     }
 
+    /// <summary>
+    /// Asks the runners, downloads and unpacks the release zip, then runs its installer once per runner in a console:
+    /// Install-GTA6-Custom-Radio.cmd /install "&lt;runner folder&gt;" (plus /skipvise when VISE is already in that folder).
+    /// </summary>
     private async Task RadioInstallAsync(string tag, string url)
     {
         var chosen = RadioAskRunners();
@@ -335,7 +381,7 @@ public partial class MainWindow
         {
             _radioBusy = false;
             RefreshRadioPanel();
-            LocBox.Show("Could not download GTA6 Custom Radio: " + ex.Message, "GTA6 Custom Radio", MessageBoxButton.OK, MessageBoxImage.Error);
+            LocBox.Show("Could not download Vise Mod + Custom Radio: " + ex.Message, "Vise Mod + Custom Radio", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
 
@@ -350,10 +396,11 @@ public partial class MainWindow
         }
         _configService.Save(_config);
         _radioBusy = false;
-        RadioRun(pkg, cmds, $"Install GTA6 Custom Radio {tag} for {string.Join(", ", chosen.Select(c => c.T.Name))}",
-            "Running the GTA6 Custom Radio installer...");
+        RadioRun(pkg, cmds, $"Install Vise Mod + Custom Radio {tag} for {string.Join(", ", chosen.Select(c => c.T.Name))}",
+            "Running the Vise Mod + Custom Radio installer...");
     }
 
+    /// <summary>Downloads the release zip into the launcher's own folder, unpacks it, and returns the folder with the installer.</summary>
     private async Task<string> RadioDownloadAndUnpackAsync(string tag, string url)
     {
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AmericasLauncher", "radio",
@@ -379,6 +426,7 @@ public partial class MainWindow
         return Path.GetDirectoryName(script)!;
     }
 
+    /// <summary>The installer folder of the newest release, for /uninstall (downloads it when it is not there yet).</summary>
     private async Task<string> RadioLatestForScriptAsync()
     {
         if (_radioLatestTag == null || _radioLatestUrl == null)
@@ -386,12 +434,19 @@ public partial class MainWindow
         return await RadioDownloadAndUnpackAsync(_radioLatestTag!, _radioLatestUrl!);
     }
 
-    private void RadioRun(string folder, List<string[]> commands, string title, string status)
+    /// <summary>
+    /// Runs the installer's commands one after another in one console window (visible, so its prompts can be answered).
+    /// The console's output goes to a transcript that the log window follows; it closes when the console does.
+    /// </summary>
+    private void RadioRun(string folder, List<string[]> commands, string title, string status) =>
+        RadioRunCalls(commands.Select(c => (Script: Path.Combine(folder, RadioInstaller), Args: c)).ToList(), folder, title, status);
+
+    /// <summary>As <see cref="RadioRun"/>, with each command's own script (the radio's installer, or VISE's for its removal).</summary>
+    private void RadioRunCalls(List<(string Script, string[] Args)> commands, string folder, string title, string status)
     {
         Directory.CreateDirectory(MenyooService.LogDir);
         var log = Path.Combine(MenyooService.LogDir, $"radio-{DateTime.Now:yyyyMMdd-HHmmss}.log");
-        var script = Path.Combine(folder, RadioInstaller);
-        var calls = string.Join("; ", commands.Select(c => "& " + MenyooQuote(script) + " " + string.Join(" ", c.Select(MenyooQuote))));
+        var calls = string.Join("; ", commands.Select(c => "& " + MenyooQuote(c.Script) + " " + string.Join(" ", c.Args.Select(MenyooQuote))));
         var command = $"Start-Transcript -Path {MenyooQuote(log)} -Force | Out-Null; {calls}; Stop-Transcript | Out-Null";
         var psi = new ProcessStartInfo("powershell.exe") { UseShellExecute = true, WorkingDirectory = folder };
         psi.ArgumentList.Add("-NoProfile");
@@ -409,7 +464,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             RadioFinished(null);
-            LocBox.Show("Could not start the GTA6 Custom Radio installer: " + ex.Message, "GTA6 Custom Radio", MessageBoxButton.OK, MessageBoxImage.Error);
+            LocBox.Show("Could not start the Vise Mod + Custom Radio installer: " + ex.Message, "Vise Mod + Custom Radio", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
         ShowRadioLog(proc, log, title);
@@ -429,7 +484,7 @@ public partial class MainWindow
             Background = Brushes.Transparent,
             Foreground = ThemeBrushes.Get("Text.Body")
         };
-        var win = NewDialog("GTA6 Custom Radio log", 840, 480);
+        var win = NewDialog("Vise Mod + Custom Radio log", 840, 480);
         win.Content = new Border { Padding = new Thickness(16), Child = box };
 
         string header = $"Americas Launcher: {title}\r\n\r\n";
@@ -442,24 +497,27 @@ public partial class MainWindow
                 var text = header + sr.ReadToEnd();
                 if (box.Text != text) { box.Text = text; box.ScrollToEnd(); }
             }
-            catch (IOException) { box.Text = header; }
+            catch (IOException) { box.Text = header; }   // the transcript is created a moment after the console starts
         }
 
+        // Closing the window doesn't end the job: the console keeps running, so keep watching it until it exits.
+        var closed = false;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         timer.Tick += (_, _) =>
         {
-            Refresh();
+            if (!closed) Refresh();
             if (!proc.HasExited) return;
             timer.Stop();
+            if (closed) { RadioFinished(proc); return; }
             Refresh();
             var code = "unknown";
             try { code = proc.ExitCode.ToString(); } catch (InvalidOperationException) { }
-            box.AppendText($"\r\n[Launcher] The GTA6 Custom Radio window was closed (exit code {code}).\r\n");
+            box.AppendText($"\r\n[Launcher] The Vise Mod + Custom Radio window was closed (exit code {code}).\r\n");
             box.ScrollToEnd();
             RadioFinished(proc);
             win.Close();
         };
-        win.Closed += (_, _) => timer.Stop();
+        win.Closed += (_, _) => closed = true;
         Refresh();
         timer.Start();
         win.Show();

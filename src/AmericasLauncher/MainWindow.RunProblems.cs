@@ -4,8 +4,10 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+// The card that tells the player why a game run failed and what to do (Services\RunProblems.cs).
 public partial class MainWindow
 {
+    /// <summary>Writes the problem to the runner's log and shows it in the window. Safe from any thread.</summary>
     private void ShowRunProblem(RunProblem? problem, Action<string> log)
     {
         if (problem == null) return;

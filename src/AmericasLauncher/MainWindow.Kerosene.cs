@@ -10,10 +10,20 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+/// <summary>
+/// Auto Mod Installer (Mods page): Kerosene (ACDevkit/Kerosene). Install asks which runner it is for, downloads the
+/// release zip that runner needs (VIctory/darner, or larp), checks it against the release's SHA-256 list, and runs its
+/// install.bat for that folder with /y /nopause in a console window. Update runs the release's update.bat, which updates
+/// every copy the installer recorded. Delete removes Kerosene.asi, ViceHook.dll and the matching loader and keeps the Kerosene folder (settings).
+/// </summary>
 public partial class MainWindow
 {
     private bool _keroseneBusy;
 
+    /// <summary>
+    /// A runner Kerosene can be installed into. Folder is the folder the installer is given (for larp: the folder that
+    /// holds bin, for MiniXS: the mods come from %LOCALAPPDATA%\larp, so the installer is given "minixs").
+    /// </summary>
     private sealed record KeroseneTarget(string Name, Func<string?> Folder, string Exe, KeroseneService.Kind Kind, bool ByName);
 
     private List<KeroseneTarget> KeroseneTargets() =>
@@ -28,6 +38,7 @@ public partial class MainWindow
         new("ReVIctory", () => _config.ReVIctoryFolder, "victory.exe", KeroseneService.Kind.Victory, false),
     ];
 
+    /// <summary>Asks which runner to install Kerosene for. Null when cancelled or when no runner has its game exe.</summary>
     private (KeroseneTarget Target, string Folder)? KeroseneAskTarget()
     {
         var rows = new List<(KeroseneTarget T, string F)>();
@@ -70,6 +81,10 @@ public partial class MainWindow
         return chosen;
     }
 
+    /// <summary>
+    /// Runs a cmd file of the release in its own console window (visible, so its prompts can be answered). The
+    /// console's output goes to a transcript, which the log window follows and closes when the console closes.
+    /// </summary>
     private void KeroseneRun(string folder, string script, string[] scriptArgs, string title, string status)
     {
         Directory.CreateDirectory(MenyooService.LogDir);
@@ -126,22 +141,25 @@ public partial class MainWindow
                 var text = header + sr.ReadToEnd();
                 if (box.Text != text) { box.Text = text; box.ScrollToEnd(); }
             }
-            catch (IOException) { box.Text = header; }
+            catch (IOException) { box.Text = header; }   // the transcript is created a moment after the console starts
         }
 
+        // Closing the window doesn't end the job: the console keeps running, so keep watching it until it exits.
+        var closed = false;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         timer.Tick += (_, _) =>
         {
-            Refresh();
+            if (!closed) Refresh();
             if (!proc.HasExited) return;
             timer.Stop();
+            if (closed) { KeroseneFinished(proc); return; }
             Refresh();
             box.AppendText($"\r\n[Launcher] The Kerosene window was closed (exit code {SafeKeroseneExitCode(proc)}).\r\n");
             box.ScrollToEnd();
             KeroseneFinished(proc);
             win.Close();
         };
-        win.Closed += (_, _) => timer.Stop();
+        win.Closed += (_, _) => closed = true;
         Refresh();
         timer.Start();
         win.Show();
@@ -195,12 +213,17 @@ public partial class MainWindow
             LocBox.Show("Could not download Kerosene: " + ex.Message, "Kerosene", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
-        _keroseneBusy = false;
+        _keroseneBusy = false;   // KeroseneRun sets it again while the console runs
         var arg = target.ByName ? "minixs" : folder;
         KeroseneRun(dir, "install.bat", new[] { arg, "/y", "/nopause" },
             $"Install Kerosene {release.Tag} for {target.Name} ({folder})", "Running the Kerosene installer...");
     }
 
+    /// <summary>
+    /// Removes what the installer put into each recorded mods folder (Kerosene.asi, ViceHook.dll), and the larp loader
+    /// (xinput1_4.dll) beside each runner's exe when it is the same file as the release's. The Kerosene folder is kept:
+    /// it holds your settings, bookmarks and saved outfits.
+    /// </summary>
     private async void KeroseneDelete_Click(object sender, RoutedEventArgs e)
     {
         if (_keroseneBusy) return;
@@ -221,6 +244,7 @@ public partial class MainWindow
         KeroseneStatusText.Text = "Removing Kerosene...";
         RefreshKerosenePanel();
 
+        // The loader is removed only when it is the release's own file (the larp zip's bin\xinput1_4.dll).
         string? loaderHash = null;
         try
         {
@@ -268,6 +292,7 @@ public partial class MainWindow
             }
         }
 
+        // Forget the copies that were removed; keep any line that is not one of them.
         try
         {
             var kept = installs.Where(l => { var p = l.Split('|'); return !(p.Length == 4 && mods.Contains(p[3].Trim(), StringComparer.OrdinalIgnoreCase)); }).ToList();

@@ -1,25 +1,237 @@
+diff --git a/src/AmericasLauncher/AmericasLauncher.csproj b/src/AmericasLauncher/AmericasLauncher.csproj
+index 252ddd2..1979a72 100644
+--- a/src/AmericasLauncher/AmericasLauncher.csproj
++++ b/src/AmericasLauncher/AmericasLauncher.csproj
+@@ -16,6 +16,8 @@
+   </PropertyGroup>
+ 
+   <ItemGroup>
++    <Compile Include="../../Mimi/Patcher/ModCatalog.cs" Link="Services/ModCatalog.cs" />
++    <PackageReference Include="HtmlAgilityPack" Version="1.13.1" />
+     <PackageReference Include="DiscordRichPresence" Version="1.2.1.24" />
+     <PackageReference Include="Microsoft.Windows.CsWin32" Version="0.3.371" PrivateAssets="all" />
+   </ItemGroup>
+diff --git a/src/AmericasLauncher/Controls/PortwatchBrowser.xaml b/src/AmericasLauncher/Controls/PortwatchBrowser.xaml
+index e96d0e3..e02b107 100644
+--- a/src/AmericasLauncher/Controls/PortwatchBrowser.xaml
++++ b/src/AmericasLauncher/Controls/PortwatchBrowser.xaml
+@@ -26,7 +26,7 @@
+             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                 <Button x:Name="Exit" Style="{StaticResource FolderRowButton}" ToolTip="Mods"
+                         AutomationProperties.Name="Mods" Click="Exit_Click" Margin="0,0,10,0"/>
+-                <TextBlock Text="Portwatch Mods" Style="{StaticResource PageTitle}" VerticalAlignment="Center"/>
++                <TextBlock x:Name="Heading" Text="Portwatch Mods" Style="{StaticResource PageTitle}" VerticalAlignment="Center"/>
+                 <Border Style="{StaticResource CountPill}">
+                     <TextBlock x:Name="Count" FlowDirection="LeftToRight" FontSize="{StaticResource Type.Small}"
+                                FontWeight="SemiBold" Foreground="{DynamicResource Text.Secondary}"/>
+@@ -63,7 +63,7 @@
+                     <ColumnDefinition Width="0.64*"/>
+                     <ColumnDefinition Width="0.64*"/>
+                 </Grid.ColumnDefinitions>
+-                <Grid>
++                <Grid x:Name="SearchPanel">
+                     <TextBox x:Name="Search" Style="{StaticResource ModernTextBox}" Height="36" MaxLength="150"
+                              AutomationProperties.Name="Search mods" Padding="32,0,8,0" VerticalContentAlignment="Center" TextChanged="Filters_Changed"/>
+                     <TextBlock Text="&#xE721;" FontFamily="{DynamicResource Font.Icon}" IsHitTestVisible="False"
+@@ -76,7 +76,7 @@
+                 <ComboBox x:Name="Sort" Grid.Column="3" Style="{StaticResource Filter}" Margin="5,0,0,0"
+                           AutomationProperties.Name="Sort" SelectionChanged="Filters_Changed"/>
+             </Grid>
+-            <DockPanel Grid.Row="1" Margin="0,10,0,14">
++            <DockPanel x:Name="RunnerFilters" Grid.Row="1" Margin="0,10,0,14">
+                 <TextBlock Text="Runner" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                 <ComboBox x:Name="Runner" IsEnabled="False" DisplayMemberPath="Label" Style="{StaticResource Filter}" Width="230"
+                           AutomationProperties.Name="Runner" SelectionChanged="Runner_Changed"/>
+@@ -118,6 +118,15 @@
+                                 <DataTemplate>
+                                     <DockPanel Margin="2,3">
+                                         <StackPanel DockPanel.Dock="Right" Margin="8,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
++                                            <StackPanel.Style>
++                                                <Style TargetType="StackPanel">
++                                                    <Style.Triggers>
++                                                        <DataTrigger Binding="{Binding Item.HasVotes}" Value="False">
++                                                            <Setter Property="Visibility" Value="Collapsed"/>
++                                                        </DataTrigger>
++                                                    </Style.Triggers>
++                                                </Style>
++                                            </StackPanel.Style>
+                                             <TextBlock Text="&#xEB51;" Foreground="{DynamicResource Text.Tertiary}" FontFamily="{DynamicResource Font.Icon}" VerticalAlignment="Center" FontSize="12"/>
+                                             <TextBlock Text="{Binding Item.Likes}" Foreground="{DynamicResource Text.Secondary}" Margin="5,0,0,0" FontSize="12"/>
+                                         </StackPanel>
+@@ -161,7 +170,7 @@
+                                 </WrapPanel>
+                                 <Border Background="{DynamicResource Border.Divider}" Height="1" Margin="0,10,0,12"/>
+                                 <TextBlock Text="Compatibility" Style="{StaticResource SubPageStepTitle}" TextWrapping="Wrap"/>
+-                                <TextBlock Text="Positive reports / total reports" Style="{StaticResource Note}" Margin="0,4,0,8"/>
++                                <TextBlock x:Name="VoteLegend" Text="Positive reports / total reports" Style="{StaticResource Note}" Margin="0,4,0,8"/>
+                                 <ItemsControl x:Name="Reports">
+                                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                     <ItemsControl.ItemTemplate>
+diff --git a/src/AmericasLauncher/Controls/PortwatchBrowser.xaml.cs b/src/AmericasLauncher/Controls/PortwatchBrowser.xaml.cs
+index 1ce338d..62afc3a 100644
+--- a/src/AmericasLauncher/Controls/PortwatchBrowser.xaml.cs
++++ b/src/AmericasLauncher/Controls/PortwatchBrowser.xaml.cs
+@@ -41,13 +41,17 @@ internal partial class PortwatchBrowser : UserControl
+     private PortwatchRunner? _destination;
+     private bool _closing;
+     private bool _filtering;
++    private readonly bool _mine;
++    private string? _selectedId;
+     private PortwatchMod? Selected => (Results.SelectedItem as Row)?.Item;
+     private string? Build => (Runner.SelectedItem as Choice)?.Key;
+     internal string? BuiltIn { get; private set; }
+ 
+     internal PortwatchBrowser(Func<IReadOnlyList<PortwatchRunner>> runners,
+-        Func<string, PortwatchRunner?> current, PortwatchClient? client = null)
++        Func<string, PortwatchRunner?> current, PortwatchClient? client = null, bool mine = false, string? selectedId = null)
+     {
++        _mine = mine;
++        _selectedId = selectedId;
+         _runners = runners;
+         _current = current;
+         _client = client ?? new PortwatchClient();
+@@ -55,9 +59,9 @@ internal partial class PortwatchBrowser : UserControl
+         Exit.Tag = RightToLeft ? "\uE72A" : "\uE72B";
+         Loaded += (_, _) => Search.Focus();
+         Category.Items.Add(new Choice(null, T("All categories")));
+-        foreach (var pair in PortwatchCatalog.Categories) Category.Items.Add(new Choice(pair.Key, T(pair.Value)));
++
+         Category.SelectedIndex = 0;
+-        Sort.ItemsSource = new[] { T("Most liked"), T("Newest"), T("Name") };
++        Sort.ItemsSource = new[] { mine ? "Mimi's picks" : "Portwatch order", T("Newest"), T("Name"), T("Most liked") };
+         Sort.SelectedIndex = 0;
+         Actions.Visibility = Details.Visibility = Visibility.Collapsed;
+     }
+@@ -65,7 +69,18 @@ internal partial class PortwatchBrowser : UserControl
+     internal async Task BrowseAsync()
+     {
+         Localizer.Apply(this);
+-        await ReloadAsync();
++        if (_mine)
++        {
++            Heading.Text = "Mimi's Mods";
++            System.Windows.Automation.AutomationProperties.SetName(this, Heading.Text);
++            Toolbar.Visibility = RunnerFilters.Visibility = VoteLegend.Visibility = Visibility.Collapsed;
++            Sort.Visibility = Category.Visibility = Visibility.Collapsed;
++            Grid.SetColumnSpan(SearchPanel, 4);
++            SearchPanel.Margin = new Thickness(0, 0, 0, 12);
++            _catalog = PortwatchCatalog.FromListings(ModCatalog.MimiMods);
++            Filter();
++        }
++        else await ReloadAsync();
+         await _closed.Task;
+     }
+ 
+@@ -104,6 +119,12 @@ internal partial class PortwatchBrowser : UserControl
+         _filtering = true;
+         try
+         {
++            var category = (Category.SelectedItem as Choice)?.Key;
++            Category.Items.Clear();
++            Category.Items.Add(new Choice(null, T("All categories")));
++            foreach (var key in fresh.Mods.Select(m => m.Category).Distinct().OrderBy(k => PortwatchCatalog.Categories[k]))
++                Category.Items.Add(new Choice(key, T(PortwatchCatalog.Categories[key])));
++            Category.SelectedItem = Category.Items.Cast<Choice>().FirstOrDefault(c => c.Key == category) ?? Category.Items[0];
+             Runner.Items.Clear();
+             Runner.Items.Add(new Choice(null, T(runners.Count == 0 ? "No eligible runners" : "Choose a runner")));
+             foreach (var runner in runners) Runner.Items.Add(new Choice(runner.Build, runner.Name));
+@@ -117,7 +138,9 @@ internal partial class PortwatchBrowser : UserControl
+         var refreshing = _catalog != null;
+         _catalog = fresh;
+         Filter(refreshing);
+-        Notify(fresh.SnapshotOnly ? "Live reports are unavailable. Showing Portwatch’s published catalog." : "");
++        Notify(_selectedId != null && Selected == null ? "This mod is no longer listed. Try a different project."
++            : fresh.SnapshotOnly ? "Compatibility reports are unavailable. Check the creator’s guide." : "");
++        _selectedId = null;
+     }
+ 
+     private void Filters_Changed(object sender, RoutedEventArgs e)
+@@ -137,7 +160,7 @@ internal partial class PortwatchBrowser : UserControl
+     private void Filter(bool refreshing = false)
+     {
+         if (_catalog == null) return;
+-        var previous = Selected?.Id;
++        var previous = _selectedId ?? Selected?.Id;
+         var scroll = refreshing ? Results.Template?.FindName("Scroller", Results) as ScrollViewer : null;
+         double offset = scroll?.VerticalOffset ?? 0;
+         var search = Search.Text.Trim();
+@@ -148,7 +171,8 @@ internal partial class PortwatchBrowser : UserControl
+         {
+             1 => matches.OrderByDescending(m => m.Listed),
+             2 => matches.OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase),
+-            _ => matches.OrderByDescending(m => m.Likes).ThenByDescending(m => m.Stars)
++            3 => matches.OrderByDescending(m => m.Likes).ThenByDescending(m => m.Stars),
++            _ => matches
+         };
+         var rows = sorted.Select(m => new Row(m)).ToList();
+         // Keeping the same project while changing runner does not raise SelectionChanged.
+@@ -158,7 +182,7 @@ internal partial class PortwatchBrowser : UserControl
+         {
+             Results.ItemsSource = rows;
+             Results.SelectedItem = rows.Find(r => r.Item.Id == previous)
+-                ?? rows.FirstOrDefault(r => r.Item.Category != "launchers") ?? rows.FirstOrDefault();
++                ?? (_selectedId == null ? rows.FirstOrDefault() : null);
+         }
+         finally { _filtering = false; }
+         bool sameProject = refreshing && previous != null && previous == Selected?.Id;
+@@ -189,7 +213,18 @@ internal partial class PortwatchBrowser : UserControl
+         Repo.Text = mod.Host + "/" + mod.Repo;
+         Summary.Text = mod.Description.Length > 0 ? mod.Description : T("See the creator’s page for details.");
+         Reports.ItemsSource = mod.Reports;
+-        ReportNote.Text = mod.Reports.Count == 0 ? T("No compatibility reports yet.") : "";
++        Project.Content = mod.Listing?.HasGuide == true ? "Portwatch guide" : "README";
++        var platforms = mod.Listing?.Windows ?? "";
++        VoteLegend.Visibility = mod.Reports.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
++        ReportNote.Text = (platforms.Length > 0 ? "Windows · " + platforms : "")
++            + (!_mine && mod.Reports.Count == 0 ? "  " + T("No compatibility reports yet.") : "");
++        if (_mine)
++        {
++            RunnerNote.Text = "Choose the package for your setup on GitHub.";
++            Review.Content = "Get latest release";
++            Review.IsEnabled = true;
++            return;
++        }
+         RunnerNote.Text = mod.BuiltIn != null ? T("Choose a runner in the built-in installer.")
+             : !mod.CanCheckRelease ? T("Follow the creator’s setup instructions for this project.")
+             : Build == null ? T(Runner.Items.Count == 1 ? "Install a supported runner, then refresh." : "Choose a runner to review the install.")
+@@ -213,6 +248,7 @@ internal partial class PortwatchBrowser : UserControl
+     private async void Review_Click(object sender, RoutedEventArgs e)
+     {
+         if (_operation != null || Selected is not { } mod) return;
++        if (_mine) { Open(mod.Listing?.Releases); return; }
+         if (mod.BuiltIn != null) { BuiltIn = mod.BuiltIn; Close(); return; }
+         if (!mod.CanCheckRelease) { Open(mod.RepoUrl); return; }
+         if (Build is not { } build) return;
+@@ -359,7 +395,7 @@ internal partial class PortwatchBrowser : UserControl
+ 
+     private void Cancel_Click(object sender, RoutedEventArgs e) => _operation?.Cancel();
+     private void Back_Click(object sender, RoutedEventArgs e) => LeavePreview();
+-    private void Site_Click(object sender, RoutedEventArgs e) => Open("https://portwatch-vi.xyz/mods/");
++    private void Site_Click(object sender, RoutedEventArgs e) => Open(ModCatalog.Site);
+     private void Project_Click(object sender, RoutedEventArgs e) => Open(Selected?.ProjectUrl);
+     private void Source_Click(object sender, RoutedEventArgs e) => Open(Selected?.RepoUrl);
+     private void Open(string? url)
 diff --git a/src/AmericasLauncher/MainWindow.CNF.cs b/src/AmericasLauncher/MainWindow.CNF.cs
-index 1607bc6..dc2dd94 100644
+index a5cad39..7e658c6 100644
 --- a/src/AmericasLauncher/MainWindow.CNF.cs
 +++ b/src/AmericasLauncher/MainWindow.CNF.cs
-@@ -1203,7 +1203,7 @@ public partial class MainWindow
+@@ -1402,7 +1402,6 @@ public partial class MainWindow
          var autoStopped = false;
          _cnfNote = null;
          UpdateCnfState();
 -        DiscordRpcService.SetBuild(DiscordBuildName(CnfActive));
-+        DiscordRpcService.GameStarted();
          var playKey = PlayKey(CnfActive);
          PlayTimeStart(playKey, CnfDisplayName(CnfActive));
          CnfLog($"> {script}");
-@@ -1214,6 +1214,7 @@ public partial class MainWindow
+@@ -1414,6 +1413,7 @@ public partial class MainWindow
          {
              if (CnfActive == CnfRunner.Community && CnfTitleFolder() is { } title)
                  LarpCitySettings.SelectLaunchConsole(Path.Combine(title, "menu_style.ini"), script == "series-s.cmd");
 +            MatchCnfWindowSetting();
+             // The script prints "exit N" when the game has closed and then waits at a pause. The pause prompt has no line
+             // break, so ProcessRunner does not emit it as a line: the "exit N" line is what stops the cmd window.
              void Line(string line)
-             {
-                 CnfLog(line);
-@@ -1238,7 +1239,7 @@ public partial class MainWindow
+@@ -1440,7 +1440,7 @@ public partial class MainWindow
                  WatchCnfGameExit(CnfFolderPath, watch.Token, selection.Target);
              var code = await ProcessRunner.RunInteractiveAsync("cmd.exe", $@"/d /c .\{script}", CnfFolderPath, Line,
                  send => { _cnfSend = send; }, cts.Token,
@@ -28,17 +240,16 @@ index 1607bc6..dc2dd94 100644
              CnfLog(autoStopped ? $"{script} closed: the game has exited, so the window was stopped." : $"{script} finished with code {code}.");
              gameCode ??= code;
          }
-@@ -1258,7 +1259,7 @@ public partial class MainWindow
-             cts.Dispose();
+@@ -1461,7 +1461,6 @@ public partial class MainWindow
              _cnfRunning = false;
+             _cnfPlaying = null;
              UpdateCnfState();
 -            DiscordRpcService.ClearBuild();
-+            DiscordRpcService.GameEnded();
              if (PlayTimeStop(playKey) is { } played) CnfLog(played);
+             // No exit code: the player pressed Stop.
              if (gameCode is { } ended) ShowRunProblem(diagnosis.Finish(ended), CnfLog);
-             LoadCnfSettings();
 diff --git a/src/AmericasLauncher/MainWindow.CommandLine.cs b/src/AmericasLauncher/MainWindow.CommandLine.cs
-index 9c8edb5..06ca394 100644
+index c5d9d55..1a27683 100644
 --- a/src/AmericasLauncher/MainWindow.CommandLine.cs
 +++ b/src/AmericasLauncher/MainWindow.CommandLine.cs
 @@ -1,4 +1,5 @@
@@ -47,7 +258,17 @@ index 9c8edb5..06ca394 100644
  using System.Windows;
  using System.Windows.Threading;
  using AmericasLauncher.Models;
-@@ -10,6 +11,7 @@ public partial class MainWindow
+@@ -13,7 +14,8 @@ namespace AmericasLauncher;
+ //   --play <runner>    cnf-original, cnf-community (larpcity), cnf-amd (larp-amd), cnf-gimzzy (gimzzy), quickplay (the
+ //                      runner set up in Home's Quick Play), or the id of a runner on the Launch list: vodka, sandbar,
+ //                      victory-bogdy, custom, custom2, custom3, nvidia (darner), foxhound, revictory.
+-//   --console s|x      Series S or Series X, for CNF and Vodka. Only this start: the saved choice stays as it is.
++//   --console s|x      Choose Series S or Series X for this start on supported runners.
++//   --window mode      Use borderless or windowed mode on supported runners.
+ //   --exit-on-close    Close the launcher when the game has exited, so Steam sees the session end (CNF and the
+ //                      runners on the Launch list; Darner, FoxHound and ReVIctory are started and the launcher stays).
+ //
+@@ -23,12 +25,14 @@ public partial class MainWindow
  {
      private string? _argPlay;
      private string? _argConsole;
@@ -55,10 +276,18 @@ index 9c8edb5..06ca394 100644
      private bool _argExitOnClose;
      private bool _argGameStarted;
  
-@@ -27,6 +29,12 @@ public partial class MainWindow
+     /// <summary>Reads --play, --console and --exit-on-close. Unknown arguments (the updater's own) are left alone.</summary>
+     private void ReadCommandLine()
+     {
++        string? modId = null;
+         var args = Environment.GetCommandLineArgs();
+         for (var i = 1; i < args.Length; i++)
+         {
+@@ -41,10 +45,23 @@ public partial class MainWindow
                  "s" or "series-s" or "seriess" => "s",
                  _ => null
              };
++            else if (arg == "--mods") modId = Next();
 +            else if (arg is "--window" or "-window" or "/window") _argWindow = Next()?.ToLowerInvariant() switch
 +            {
 +                "borderless" or "borderless-windowed" => "borderless",
@@ -68,7 +297,17 @@ index 9c8edb5..06ca394 100644
              else if (arg is "--exit-on-close" or "-exit-on-close" or "/exit-on-close") _argExitOnClose = true;
          }
          if (_argPlay != null)
-@@ -44,10 +52,10 @@ public partial class MainWindow
+             Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, PlayFromCommandLine);
++        else if (modId is { Length: > 0 and <= 100 })
++            Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
++            {
++                ModsNavButton.IsChecked = true;
++                BrowseMods(BrowsePortwatchButton, new RoutedEventArgs(), false, modId);
++            });
+     }
+ 
+     /// <summary>A start from a shortcut: the self-update waits for the next normal start, so the game starts now.</summary>
+@@ -59,10 +76,10 @@ public partial class MainWindow
          _ => null
      };
  
@@ -81,15 +320,16 @@ index 9c8edb5..06ca394 100644
  
          if (id == "quickplay")
          {
-@@ -90,12 +98,58 @@ public partial class MainWindow
+@@ -105,13 +122,59 @@ public partial class MainWindow
              return;
          }
          _argGameStarted = true;
 -        Launch_Click(this, new RoutedEventArgs());
 +        await LaunchSelectedAsync();
-         if (_launchCts == null) _argGameStarted = false;
+         if (_launchCts == null) _argGameStarted = false;   // Launch did not start (Cancel in Before you launch ...): stay open
      }
  
+     /// <summary>The console for this start: --console wins over the saved choice, without changing it.</summary>
      private string? CommandLineConsoleFor(RunnerProfile profile) =>
 -        _argGameStarted && _argConsole != null && IsVodka(profile) ? _argConsole : null;
 +        _argGameStarted && _argConsole != null && profile.SupportsConsole ? _argConsole : null;
@@ -142,33 +382,124 @@ index 9c8edb5..06ca394 100644
  
      private void CommandLineProblem(string message)
      {
+diff --git a/src/AmericasLauncher/MainWindow.Detect.cs b/src/AmericasLauncher/MainWindow.Detect.cs
+index 7facfd4..bc8f4cf 100644
+--- a/src/AmericasLauncher/MainWindow.Detect.cs
++++ b/src/AmericasLauncher/MainWindow.Detect.cs
+@@ -52,7 +52,7 @@ public partial class MainWindow
+         foreach (var cnf in Enum.GetValues<CnfRunner>())
+             Add(PlayKey(cnf), CnfDisplayName(cnf), () => Path.Combine(CnfFolderFor(cnf), "bin", "larp.exe"));
+         foreach (var profile in _profiles.Where(p => !p.IsPageRunner))   // Vodka and others are not all on the Launch list
+-            Add(profile.Id, DiscordBuildName(profile), () => RunnerService.ExePath(profile));
++            Add(profile.Id, PlayTimeBuildName(profile), () => RunnerService.ExePath(profile));
+         return known;
+     }
+ 
+@@ -106,7 +106,6 @@ public partial class MainWindow
+     private void AdoptGame(GameExe game, RunningProcess process, DateTime started)
+     {
+         _detected[game.Key] = process;
+-        DiscordRpcService.SetBuild(game.Name);
+         PlayTimeStart(game.Key, game.Name);
+         // The clock shows how long the game has been up, not how long the launcher has known.
+         var index = _sessions.FindIndex(s => s.Key == game.Key);
+@@ -122,7 +121,6 @@ public partial class MainWindow
+             _detected.Remove(key);
+             process.Dispose();
+             PlayTimeStop(key);
+-            if (_playRuns.Count == 0) DiscordRpcService.ClearBuild();
+         }
+     }
+ 
+diff --git a/src/AmericasLauncher/MainWindow.PlayTime.cs b/src/AmericasLauncher/MainWindow.PlayTime.cs
+index 32af852..69d1403 100644
+--- a/src/AmericasLauncher/MainWindow.PlayTime.cs
++++ b/src/AmericasLauncher/MainWindow.PlayTime.cs
+@@ -30,8 +30,11 @@ public partial class MainWindow
+         // Windows does not always count gamepad input as activity. This request belongs to the
+         // dispatcher thread and lasts only while it is tracking a game. Leave the power plan alone.
+         if (_playRuns.Count == 0)
++        {
++            DiscordRpcService.GameStarted();
+             _beforePlay = PInvoke.SetThreadExecutionState(EXECUTION_STATE.ES_CONTINUOUS |
+                 EXECUTION_STATE.ES_DISPLAY_REQUIRED | EXECUTION_STATE.ES_SYSTEM_REQUIRED);
++        }
+         var now = Stopwatch.GetTimestamp();
+         _playRuns.TryAdd(key, new PlayRun(name, now));
+         PlayTimeCount(key, now);
+@@ -64,6 +67,7 @@ public partial class MainWindow
+ 
+     private void StopPlayTracking()
+     {
++        DiscordRpcService.GameEnded();
+         _playTimer?.Stop();
+         if (_beforePlay == 0) return;
+         PInvoke.SetThreadExecutionState(_beforePlay | EXECUTION_STATE.ES_CONTINUOUS);
+diff --git a/src/AmericasLauncher/MainWindow.Portwatch.cs b/src/AmericasLauncher/MainWindow.Portwatch.cs
+index 8e708c0..6a491b2 100644
+--- a/src/AmericasLauncher/MainWindow.Portwatch.cs
++++ b/src/AmericasLauncher/MainWindow.Portwatch.cs
+@@ -11,10 +11,13 @@ public partial class MainWindow
+ {
+     private bool ModInstallBusy => LauncherBusy || _keroseneBusy || _achBusy || _radioBusy;
+ 
+-    private async void BrowsePortwatch_Click(object sender, RoutedEventArgs e)
++    private void BrowsePortwatch_Click(object sender, RoutedEventArgs e) =>
++        BrowseMods(sender, e, sender == BrowseMimiButton);
++
++    private async void BrowseMods(object sender, RoutedEventArgs e, bool mine, string? selectedId = null)
+     {
+         if (PortwatchHost.Content != null || !ModsView.IsVisible) return;
+-        var browser = new PortwatchBrowser(PortwatchRunners, CheckRunner);
++        var browser = new PortwatchBrowser(PortwatchRunners, CheckRunner, mine: mine, selectedId: selectedId);
+         // Browsing can be left at any time. Only the short file commit needs exclusive access.
+         browser.InstallingChanged += installing => SidebarPanel.IsEnabled = !installing;
+         bool closeAfterCleanup = false;
+@@ -38,7 +41,7 @@ public partial class MainWindow
+         }
+         if (closeAfterCleanup) { Close(); return; }
+         if (!ModsView.IsVisible) return;
+-        BrowsePortwatchButton.Focus();
++        (mine ? BrowseMimiButton : BrowsePortwatchButton).Focus();
+         RefreshModsPage();
+ 
+         // Only launcher-owned commands can start the dedicated setup flows. They retain their own
 diff --git a/src/AmericasLauncher/MainWindow.ReVIctory.cs b/src/AmericasLauncher/MainWindow.ReVIctory.cs
-index c4594fe..0822935 100644
+index 3bd6c28..f1337ce 100644
 --- a/src/AmericasLauncher/MainWindow.ReVIctory.cs
 +++ b/src/AmericasLauncher/MainWindow.ReVIctory.cs
-@@ -224,7 +224,7 @@ public partial class MainWindow
+@@ -236,7 +236,6 @@ public partial class MainWindow
          _reviRunning = true;
          _reviNote = null;
          UpdateReVIctoryState();
 -        DiscordRpcService.SetBuild("ReVIctory");
-+        DiscordRpcService.GameStarted();
          PlayTimeStart("revictory", "ReVIctory");
          try
          {
-@@ -257,7 +257,7 @@ public partial class MainWindow
+@@ -269,7 +268,6 @@ public partial class MainWindow
              cts.Dispose();
              _reviRunning = false;
              UpdateReVIctoryState();
 -            DiscordRpcService.ClearBuild();
-+            DiscordRpcService.GameEnded();
              if (PlayTimeStop("revictory") is { } played) ReVIctoryLog(played);
          }
      }
 diff --git a/src/AmericasLauncher/MainWindow.xaml b/src/AmericasLauncher/MainWindow.xaml
-index 3f66735..d56ac5f 100644
+index 33d5413..3ef5b77 100644
 --- a/src/AmericasLauncher/MainWindow.xaml
 +++ b/src/AmericasLauncher/MainWindow.xaml
-@@ -3888,18 +3888,11 @@
+@@ -3132,7 +3132,9 @@
+                         </Grid.RowDefinitions>
+                         <StackPanel x:Name="ModsHeader" Grid.Row="0" Margin="0,0,18,0">
+                             <DockPanel>
+-                                <Button DockPanel.Dock="Right" x:Name="BrowsePortwatchButton" Content="Browse Portwatch mods"
++                                <Button DockPanel.Dock="Right" x:Name="BrowseMimiButton" Content="Mimi's Mods"
++                                        Style="{StaticResource CompactSecondaryButton}" Margin="12,0,0,0" VerticalAlignment="Top" Click="BrowsePortwatch_Click"/>
++                                <Button DockPanel.Dock="Right" x:Name="BrowsePortwatchButton" Content="Portwatch VI"
+                                         Style="{StaticResource CompactSecondaryButton}" Margin="12,0,0,0" VerticalAlignment="Top" Click="BrowsePortwatch_Click"/>
+                                 <StackPanel>
+                                     <TextBlock Text="Mods" Style="{StaticResource PageTitle}"/>
+@@ -4491,18 +4493,11 @@
                                                        Unchecked="ControllerNav_Changed"/>
                                          <ToggleButton x:Name="DiscordRpcToggle"
                                                        Style="{StaticResource SettingsSwitchRow}" Tag="&#xE8BD;"
@@ -185,62 +516,79 @@ index 3f66735..d56ac5f 100644
 -                                                      IsChecked="True"
 -                                                      ToolTip="Show the runner's name on Discord while a game is running. Turn this off to only show GTA VI." IsEnabled="{Binding IsChecked, ElementName=DiscordRpcToggle}"
 -                                                      Checked="DiscordRpcShowBuild_Changed"
--                                                      Unchecked="DiscordRpcShowBuild_Changed" Padding="70,12,20,14"/>
+-                                                      Unchecked="DiscordRpcShowBuild_Changed" Padding="44,12,20,14"/>
                                      </StackPanel>
                                  </Border>
                                  </StackPanel>
 diff --git a/src/AmericasLauncher/MainWindow.xaml.cs b/src/AmericasLauncher/MainWindow.xaml.cs
-index c745ea1..27bc676 100644
+index 35d4afd..a9e06bb 100644
 --- a/src/AmericasLauncher/MainWindow.xaml.cs
 +++ b/src/AmericasLauncher/MainWindow.xaml.cs
-@@ -89,7 +89,6 @@ public partial class MainWindow : Window
-         AutoUpdateToggle.IsChecked = _config.AutoUpdate;
+@@ -100,10 +100,9 @@ public partial class MainWindow : Window
+         RebuildLaunchList();   // fills the Launch list and selects the saved runner
+         GameFolderBox.Text = _config.GameFolder;
+         GameExeBox.Text = _config.GameExe;
+-        AutoUpdateToggle.IsChecked = _config.AutoUpdate;
++        AutoUpdateToggle.IsEnabled = false;
          LimitStartupChecksToggle.IsChecked = _config.LimitStartupChecks;
          DiscordRpcToggle.IsChecked = _config.DiscordRpcEnabled;
 -        DiscordRpcShowBuildToggle.IsChecked = _config.DiscordRpcShowBuild;
  
+         // Restore the saved launcher language and colour theme.
          _languageInit = true;
-         Localizer.SetLanguage(_config.Language);
-@@ -102,9 +101,7 @@ public partial class MainWindow : Window
+@@ -124,10 +123,8 @@ public partial class MainWindow : Window
+         ApplyUiScale(UiScaleSlider.Value);
          Loaded += (_, _) => ClampWindowToScreen();
          Localizer.Apply(this);
-         AutoUpdateToggle.Content = _config.AutoUpdate ? "Auto Update: ON" : "Auto Update: OFF";
+-        AutoUpdateToggle.Content = _config.AutoUpdate ? "Auto Update: ON" : "Auto Update: OFF";
 -        DiscordRpcToggle.Content = _config.DiscordRpcEnabled ? "Discord RPC: ON" : "Discord RPC: OFF";
 -        DiscordRpcShowBuildToggle.Content = _config.DiscordRpcShowBuild ? "Show Runners Name: ON" : "Show Runners Name: OFF";
 -        DiscordRpcService.SetShowBuild(_config.DiscordRpcShowBuild);
++        AutoUpdateToggle.Content = "Managed by Mimi’s patcher";
 +        DiscordRpcToggle.Content = _config.DiscordRpcEnabled ? "Discord RPC · GTA VI: ON" : "Discord RPC · GTA VI: OFF";
          DiscordRpcService.SetEnabled(_config.DiscordRpcEnabled);
          ReviewBeforeBuildToggle.IsChecked = _config.ReviewBeforeBuild;
          ApplyReviewBeforeBuild();
-@@ -480,7 +477,7 @@ public partial class MainWindow : Window
+@@ -146,7 +143,8 @@ public partial class MainWindow : Window
+ 
+         Loaded += (_, _) => { LoadReleaseNotes(); UpdateOneClickState(); Localizer.ApplyAll(); };   // the launcher opens on Home
+         ReadCommandLine();   // --play <runner> from a shortcut (MainWindow.CommandLine.cs)
+-        Loaded += async (_, _) => await AutoCheckUpdateAsync();
++        CheckLauncherUpdateButton.IsEnabled = false;
++        LauncherUpdateStatusText.Text = "Use Mimi’s patcher for launcher updates.";
+ 
+         Loaded += async (_, _) => await CheckAllRunnersHealthAsync();
+         Loaded += (_, _) => StartWelcomeIntroIfPending();   // MainWindow.Welcome.cs
+@@ -517,9 +515,9 @@ public partial class MainWindow : Window
+         }
      }
  
+-    /// <summary>The console a launch uses: Vodka's own choice (Series S by default), other runners keep none.</summary>
++    /// <summary>A command-line override takes priority over the saved console for each Vodka runner.</summary>
      private string ConsoleModeFor(RunnerProfile profile) =>
--        IsVodka(profile) ? CommandLineConsoleFor(profile) ?? (_config.ConsoleMode.GetValueOrDefault("vodka") == "x" ? "x" : "s") : "off";
-+        CommandLineConsoleFor(profile) ?? (IsVodka(profile) ? (_config.ConsoleMode.GetValueOrDefault("vodka") == "x" ? "x" : "s") : "off");
+-        IsVodka(profile) ? CommandLineConsoleFor(profile) ?? (_config.ConsoleMode.GetValueOrDefault(VodkaKey(profile)) == "x" ? "x" : "s") : "off";
++        CommandLineConsoleFor(profile) ?? (IsVodka(profile) ? (_config.ConsoleMode.GetValueOrDefault(VodkaKey(profile)) == "x" ? "x" : "s") : "off");
  
+     /// <summary>Shows the current page after the title, e.g. "Americas Launcher - CNF".</summary>
      private RadioButton? _titleNav;
- 
-@@ -930,7 +927,7 @@ public partial class MainWindow : Window
+@@ -1016,7 +1014,6 @@ public partial class MainWindow : Window
          _nvidiaCts = cts;
          _nvidiaRunning = true;
          UpdateNvidiaState();
 -        DiscordRpcService.SetBuild("Darner");
-+        DiscordRpcService.GameStarted();
          PlayTimeStart("nvidia", "Darner");
          NvidiaLog($"> {exe}");
          HideRunProblem();
-@@ -966,7 +963,7 @@ public partial class MainWindow : Window
+@@ -1054,7 +1051,6 @@ public partial class MainWindow : Window
              cts.Dispose();
              _nvidiaRunning = false;
              UpdateNvidiaState();
 -            DiscordRpcService.ClearBuild();
-+            DiscordRpcService.GameEnded();
              if (PlayTimeStop("nvidia") is { } played) NvidiaLog(played);
-             LoadNvidiaSettings();
+             LoadNvidiaSettings();   // the first run creates the settings file
          }
-@@ -2274,7 +2271,7 @@ public partial class MainWindow : Window
-     {
+@@ -2511,7 +2507,7 @@ public partial class MainWindow : Window
+         // The XAML sets the toggle's state before the config is loaded in the constructor; the constructor applies the saved value.
          if (_config is null) return;
          var enabled = DiscordRpcToggle.IsChecked == true;
 -        DiscordRpcToggle.Content = enabled ? "Discord RPC: ON" : "Discord RPC: OFF";
@@ -248,12 +596,13 @@ index c745ea1..27bc676 100644
          if (_config.DiscordRpcEnabled == enabled)
          {
              DiscordRpcService.SetEnabled(enabled);
-@@ -2285,21 +2282,6 @@ public partial class MainWindow : Window
+@@ -2522,21 +2518,7 @@ public partial class MainWindow : Window
          DiscordRpcService.SetEnabled(enabled);
      }
  
 -    private void DiscordRpcShowBuild_Changed(object sender, RoutedEventArgs e)
 -    {
+         // The XAML sets the toggle's state before the config is loaded in the constructor; the constructor applies the saved value.
 -        if (_config is null) return;
 -        var enabled = DiscordRpcShowBuildToggle.IsChecked == true;
 -        DiscordRpcShowBuildToggle.Content = enabled ? "Show Runners Name: ON" : "Show Runners Name: OFF";
@@ -266,16 +615,14 @@ index c745ea1..27bc676 100644
 -        _configService.Save(_config);
 -        DiscordRpcService.SetShowBuild(enabled);
 -    }
--
+ 
      private void ReviewBeforeBuild_Changed(object sender, RoutedEventArgs e)
      {
-         var enabled = ReviewBeforeBuildToggle.IsChecked == true;
-@@ -2584,13 +2566,11 @@ public partial class MainWindow : Window
+@@ -2847,13 +2829,10 @@ public partial class MainWindow : Window
          cts.Dispose();
          SetLaunchUi(false);
-         UpdateRunnerLegendAndButtons(Selected);
+         UpdateRunnerLegendAndButtons(Selected);   // the card that is shown may be another one than the game's by now
 -        DiscordRpcService.ClearBuild();
-+        DiscordRpcService.GameEnded();
          CommandLineGameEnded();
      }
  
@@ -286,8 +633,17 @@ index c745ea1..27bc676 100644
      {
          if (string.Equals(profile.Id, "nvidia", StringComparison.OrdinalIgnoreCase))
              return "Darner";
-@@ -2863,7 +2843,7 @@ public partial class MainWindow : Window
+@@ -3115,7 +3094,7 @@ public partial class MainWindow : Window
+             _configService.Save(_config);
+             if (ok && RunnerService.IsChannelRunner(profile)) VodkaSource.MarkBuilt(RunnerService.SourceDir(profile));
+             if (ok && firstBuild && profile.Id is "vodka" or "vodka-rdna")
+-                Dispatcher.BeginInvoke(new Action(() => VodkaPreSettings_Click(this, new RoutedEventArgs())),
++                _ = Dispatcher.BeginInvoke(new Action(() => VodkaPreSettings_Click(this, new RoutedEventArgs())),
+                     System.Windows.Threading.DispatcherPriority.ApplicationIdle);
  
+             if (ok)
+@@ -3149,7 +3128,7 @@ public partial class MainWindow : Window
+     /// </summary>
      private bool ConfirmBeforeLaunch()
      {
 -        if (!_config.ShowPreLaunchTips) return true;
@@ -295,7 +651,7 @@ index c745ea1..27bc676 100644
  
          var tips =
              "Before the game starts:\n\n" +
-@@ -2908,7 +2888,9 @@ public partial class MainWindow : Window
+@@ -3194,7 +3173,9 @@ public partial class MainWindow : Window
          return start;
      }
  
@@ -304,20 +660,26 @@ index c745ea1..27bc676 100644
 +
 +    private async Task LaunchSelectedAsync()
      {
+         // The button is "Stop Game" from the first moment of the launch.
          if (_launchCts != null)
-         {
-@@ -2964,8 +2946,8 @@ public partial class MainWindow : Window
+@@ -3251,14 +3232,13 @@ public partial class MainWindow : Window
+ 
+         // Tell the player what changed before the game starts; Cancel keeps the game from starting.
+         if (!ConfirmBeforeLaunch()) return;
+-        if (!BeginSharedPlay(profile.Id, DiscordBuildName(profile))) return;
++        if (!BeginSharedPlay(profile.Id, PlayTimeBuildName(profile))) return;
+ 
+         var cts = new CancellationTokenSource();
          HideRunProblem();
          _launchCts = cts;
          _launchProfile = profile;
 -        DiscordRpcService.SetBuild(DiscordBuildName(profile));
 -        PlayTimeStart(profile.Id, DiscordBuildName(profile));
-+        DiscordRpcService.GameStarted();
 +        PlayTimeStart(profile.Id, PlayTimeBuildName(profile));
          SetLaunchUi(true);
  
          try
-@@ -2987,7 +2969,7 @@ public partial class MainWindow : Window
+@@ -3280,7 +3260,7 @@ public partial class MainWindow : Window
                  }
              }
  
@@ -326,6 +688,31 @@ index c745ea1..27bc676 100644
              var process = await _launcher.Launch(
                  profile, _config.GameFolder, exe, Log,
                  onExited: () =>
+diff --git a/src/AmericasLauncher/Services/ConfigService.cs b/src/AmericasLauncher/Services/ConfigService.cs
+index 63472f3..0cd6545 100644
+--- a/src/AmericasLauncher/Services/ConfigService.cs
++++ b/src/AmericasLauncher/Services/ConfigService.cs
+@@ -1,5 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ using System.IO;
++using System.Security.Cryptography;
++using System.Text;
+ using System.Text.Json;
+ using AmericasLauncher.Models;
+ 
+@@ -108,6 +110,12 @@ public sealed class ConfigService
+             return onDisk == null ? new() : ParseRunners(onDisk) ?? new();
+         if (onDisk == null && File.Exists(path)) return bundled;  // locked, not missing
+         var shipped = TryReadText(shippedPath);
++        // Mimi Play copies from 3.2.1 through 3.3.0 shipped the same list without a marker.
++        // Treat only that exact list as stock, allowing either Windows or Git line endings.
++        const string oldList = "FB25FBD390E07B00017CE5D0F64F8455DC31A7193A05529E577DE43EA0C723B6";
++        if (shipped == null && onDisk != null && onDisk != embedded &&
++            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(onDisk.Replace("\r\n", "\n")))) == oldList)
++            shipped = onDisk;
+ 
+         // Older versions didn't write a marker. Without a readable baseline we
+         // cannot distinguish a hand edit from a previous version's defaults.
 diff --git a/src/AmericasLauncher/Services/DiscordMessage.cs b/src/AmericasLauncher/Services/DiscordMessage.cs
 new file mode 100644
 index 0000000..3fb105e
@@ -401,10 +788,10 @@ index 0000000..3fb105e
 +    public static void Save(string link, string? file = null) => DiscordMessage.Write(file ?? Location, Validate(link));
 +}
 diff --git a/src/AmericasLauncher/Services/DiscordRpcService.cs b/src/AmericasLauncher/Services/DiscordRpcService.cs
-index daf9ae3..d3071b1 100644
+index 2334281..d3071b1 100644
 --- a/src/AmericasLauncher/Services/DiscordRpcService.cs
 +++ b/src/AmericasLauncher/Services/DiscordRpcService.cs
-@@ -1,138 +1,94 @@
+@@ -1,141 +1,94 @@
  // SPDX-License-Identifier: GPL-2.0-only
  using DiscordRPC;
 +using DiscordRPC.IO;
@@ -448,6 +835,7 @@ index daf9ae3..d3071b1 100644
 +        Update();
      }
  
+-    /// <summary>Controls whether the active build name ("Build: ...") is included in Discord Rich Presence.</summary>
 -    public static void SetShowBuild(bool showBuild)
 +    public static void GameStarted()
      {
@@ -462,6 +850,7 @@ index daf9ae3..d3071b1 100644
 +        Update();
      }
  
+-    /// <summary>Shows "GTA VI / Build: {buildName}" while a build is running.</summary>
 -    public static void SetBuild(string? buildName)
 +    public static void GameEnded()
      {
@@ -477,6 +866,7 @@ index daf9ae3..d3071b1 100644
 +        Update();
      }
  
+-    /// <summary>Returns to the idle "In the launcher" status.</summary>
 -    public static void ClearBuild() => SetBuild(null);
 +    public static void Shutdown() => GameEnded();
  
@@ -598,3 +988,130 @@ index daf9ae3..d3071b1 100644
 +        return inner.WriteFrame(frame);
      }
  }
+diff --git a/src/AmericasLauncher/Services/LauncherUpdateService.cs b/src/AmericasLauncher/Services/LauncherUpdateService.cs
+index b6491ac..2aead3e 100644
+--- a/src/AmericasLauncher/Services/LauncherUpdateService.cs
++++ b/src/AmericasLauncher/Services/LauncherUpdateService.cs
+@@ -94,22 +94,12 @@ public sealed class LauncherUpdateService
+         }
+     }
+ 
+-    /// <summary>
+-    /// False when running from the source tree (dotnet run / bin\Debug): installing there would overwrite the build
+-    /// output, so the update opens the release page instead.
+-    /// </summary>
+-    public static bool CanSelfUpdate
+-    {
+-        get
+-        {
+-            for (var dir = new DirectoryInfo(InstallDir); dir != null; dir = dir.Parent)
+-                if (File.Exists(Path.Combine(dir.FullName, "AmericasLauncher.csproj"))) return false;
+-            return true;
+-        }
+-    }
++    /// <summary>Mimi updates Play copies so a stock release cannot overwrite the patch.</summary>
++    public static bool CanSelfUpdate => false;
+ 
+     public async Task<LauncherUpdateResult> CheckForUpdateAsync(CancellationToken ct = default)
+     {
++        if (!CanSelfUpdate) return NoRelease();
+         using var resp = await Http.GetAsync(LatestReleaseApi, ct);
+         if (resp.StatusCode == HttpStatusCode.NotFound) return NoRelease();
+ 
+@@ -278,6 +268,7 @@ public sealed class LauncherUpdateService
+     public async Task DownloadAndApplyUpdateAsync(LauncherUpdateResult release, Action<string> onStatus,
+         CancellationToken ct = default, Func<Task>? beforeInstall = null)
+     {
++        if (!CanSelfUpdate) throw new InvalidOperationException("Use Mimi’s patcher for launcher updates.");
+         if (string.IsNullOrWhiteSpace(release.DownloadUrl))
+             throw new InvalidOperationException("This release has no download yet.");
+ 
+diff --git a/src/AmericasLauncher/Services/PortwatchCatalog.cs b/src/AmericasLauncher/Services/PortwatchCatalog.cs
+index fdbe3ef..f41d134 100644
+--- a/src/AmericasLauncher/Services/PortwatchCatalog.cs
++++ b/src/AmericasLauncher/Services/PortwatchCatalog.cs
+@@ -16,7 +16,9 @@ internal sealed record PortwatchMod(string Id, string Name, string Repo, string
+     string[] Also, string Description, string Version, int Likes, int Stars, DateTimeOffset Listed,
+     IReadOnlyList<ModReport> Reports)
+ {
+-    public string ProjectUrl => $"https://portwatch-vi.xyz/mods/#{Uri.EscapeDataString(Id)}";
++    public ModListing? Listing { get; init; }
++    public bool HasVotes { get; init; } = true;
++    public string ProjectUrl => Listing?.Guide ?? $"https://portwatch-vi.xyz/mods/#{Uri.EscapeDataString(Id)}";
+     public string RepoUrl => $"https://{Host}/{Repo}";
+     public string Author => Repo.Split('/')[0];
+     public string? BuiltIn => (Host + "/" + Repo).ToLowerInvariant() switch
+@@ -37,7 +39,7 @@ internal sealed record PortwatchMod(string Id, string Name, string Repo, string
+     {
+         if (category != null && Category != category && !Also.Contains(category)) return false;
+         if (build != null && !Reports.Any(r => r.Build == build && r.Positive)) return false;
+-        return search.Length == 0 || Name.Contains(search, StringComparison.OrdinalIgnoreCase)
++        return search.Length == 0 || Listing?.Matches(search) == true || Name.Contains(search, StringComparison.OrdinalIgnoreCase)
+             || Repo.Contains(search, StringComparison.OrdinalIgnoreCase)
+             || Description.Contains(search, StringComparison.OrdinalIgnoreCase);
+     }
+@@ -49,9 +51,26 @@ internal sealed record PortwatchCatalog(IReadOnlyList<PortwatchMod> Mods, bool S
+     {
+         ["menus"] = "Mod menus", ["hooks"] = "Script hooks", ["graphics"] = "Graphics",
+         ["fixes"] = "Fixes", ["fun"] = "Fun", ["multiplayer"] = "Multiplayer",
+-        ["launchers"] = "Launchers", ["other"] = "Other"
++        ["driving"] = "Driving", ["audio"] = "Audio", ["camera"] = "Camera",
++        ["performance"] = "Performance", ["progress"] = "Progress", ["activities"] = "Activities",
++        ["gameplay"] = "Gameplay", ["launchers"] = "Launchers", ["other"] = "Other"
+     };
+ 
++    internal static PortwatchCatalog FromListings(IReadOnlyList<ModListing> listings, PortwatchCatalog? votes = null)
++    {
++        var mods = listings.Select(entry =>
++        {
++            // Slugs differ between the two sites. Carry votes only across identical repositories.
++            var match = votes?.Mods.FirstOrDefault(m => m.Host == "github.com"
++                && string.Equals(m.Repo, entry.Repo, StringComparison.OrdinalIgnoreCase));
++            var key = entry.Category == "Script hooks" ? "hooks" : entry.Category.ToLowerInvariant();
++            return new PortwatchMod(entry.Id, entry.Name, entry.Repo, "github.com",
++                Categories.ContainsKey(key) ? key : "other", [], entry.Summary, entry.Version,
++                match?.Likes ?? 0, entry.Stars, entry.Added, match?.Reports ?? []) { Listing = entry, HasVotes = match != null };
++        }).ToArray();
++        return new(mods, votes == null || votes.SnapshotOnly);
++    }
++
+     // The published snapshot supplies descriptions, release tags and hidden/archived flags.
+     // The public Lab feed supplies the current listings and compatibility votes, not download URLs.
+     internal static PortwatchCatalog Parse(JsonElement snapshot, JsonElement live)
+diff --git a/src/AmericasLauncher/Services/PortwatchClient.cs b/src/AmericasLauncher/Services/PortwatchClient.cs
+index f098271..d55bdeb 100644
+--- a/src/AmericasLauncher/Services/PortwatchClient.cs
++++ b/src/AmericasLauncher/Services/PortwatchClient.cs
+@@ -26,11 +26,28 @@ internal sealed class PortwatchClient
+ 
+     internal async Task<PortwatchCatalog> FetchAsync(CancellationToken token)
+     {
+-        var file = CatalogFeedAsync("https://portwatch-vi.xyz/data/mods.json", token);
+-        var live = CatalogFeedAsync("https://portwatch-vi.xyz/api/lab/mods", token);
+-        await Task.WhenAll(file, live).ConfigureAwait(false);
++        var listings = ModCatalog.LoadAsync(token);
++        var reports = ReportsAsync(token);
++        await Task.WhenAll(listings, reports).ConfigureAwait(false);
+         token.ThrowIfCancellationRequested();
+-        return Parse(await file, await live);
++        return FromListings(await listings, await reports);
++    }
++
++    private async Task<PortwatchCatalog?> ReportsAsync(CancellationToken token)
++    {
++        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
++        timeout.CancelAfter(TimeSpan.FromSeconds(5));
++        try
++        {
++            var file = CatalogFeedAsync("https://portwatch-vi.xyz/data/mods.json", timeout.Token);
++            var live = CatalogFeedAsync("https://portwatch-vi.xyz/api/lab/mods", timeout.Token);
++            await Task.WhenAll(file, live).ConfigureAwait(false);
++            return Parse(await file, await live);
++        }
++        catch (Exception e) when (!token.IsCancellationRequested && e is InvalidDataException or OperationCanceledException)
++        {
++            return null;
++        }
+     }
+ 
+     private async Task<JsonElement> CatalogFeedAsync(string url, CancellationToken token)

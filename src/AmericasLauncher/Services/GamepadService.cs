@@ -4,16 +4,21 @@ using System.Windows.Threading;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// Reads the first connected XInput controller (Xbox, and PlayStation pads when Steam Input or
+/// DS4Windows exposes them as XInput) and turns it into launcher navigation events.
+/// Events are raised on the UI thread.
+/// </summary>
 public sealed class GamepadService : IDisposable
 {
     public enum Nav { Up, Down, Left, Right }
 
     public event Action<Nav>? Navigate;
-    public event Action? Confirm;
-    public event Action? Back;
-    public event Action? PreviousTab;
-    public event Action? NextTab;
-    public event Action? StartPressed;
+    public event Action? Confirm;   // A
+    public event Action? Back;      // B
+    public event Action? PreviousTab;   // LB
+    public event Action? NextTab;       // RB
+    public event Action? StartPressed;  // Start (Quick Play)
 
     private const ushort ButtonDpadUp = 0x0001;
     private const ushort ButtonDpadDown = 0x0002;
@@ -26,7 +31,7 @@ public sealed class GamepadService : IDisposable
     private const ushort ButtonStart = 0x0010;
 
     private const uint ErrorSuccess = 0;
-    private const short StickDeadzone = 7849;
+    private const short StickDeadzone = 7849;   // XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE
     private const int FirstRepeatMs = 400;
     private const int RepeatMs = 120;
 
@@ -34,18 +39,22 @@ public sealed class GamepadService : IDisposable
     private readonly Func<bool> _canListen;
     private int _activeIndex = -1;
     private ushort _lastButtons;
-    private readonly Repeater[] _repeaters = { new(), new(), new(), new() };
+    private readonly Repeater[] _repeaters = { new(), new(), new(), new() };   // Up, Down, Left, Right
     private bool _disposed;
 
+    /// <param name="canListen">Checked every tick. False pauses input (no window focus, a game running, or the setting is off).</param>
     public GamepadService(Func<bool> canListen)
     {
         _canListen = canListen;
+        // Controller polling is optional background work. Keep it below real mouse/keyboard input in the dispatcher queue.
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = ActiveRate };
         _timer.Tick += OnTick;
     }
 
     public void Start() => _timer.Start();
 
+    // 60 polls a second only while a pad can steer the launcher. Without a pad, or with a game in front, it looks
+    // rarely: XInput is slow to answer for an empty slot, and the game needs the processor.
     private static readonly TimeSpan ActiveRate = TimeSpan.FromMilliseconds(16);
     private static readonly TimeSpan PausedRate = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan NoPadRate = TimeSpan.FromSeconds(2);
@@ -76,6 +85,7 @@ public sealed class GamepadService : IDisposable
 
             if (!_canListen())
             {
+                // Keep the last state up to date, so a button held while paused does not fire on resume.
                 _lastButtons = pad.Buttons;
                 ResetInput();
                 PollEvery(PausedRate);
@@ -88,6 +98,7 @@ public sealed class GamepadService : IDisposable
             var pressed = (buttons & ~_lastButtons);
             _lastButtons = buttons;
 
+            // Left stick: dominant axis gives the direction; repeats while held.
             bool stickUp = false, stickDown = false, stickLeft = false, stickRight = false;
             int x = pad.ThumbLX, y = pad.ThumbLY;
             if (Math.Abs(x) > StickDeadzone || Math.Abs(y) > StickDeadzone)
@@ -109,6 +120,7 @@ public sealed class GamepadService : IDisposable
             FireIfDue(_repeaters[2], (buttons & ButtonDpadLeft) != 0 || stickLeft, now, GamepadService.Nav.Left);
             FireIfDue(_repeaters[3], (buttons & ButtonDpadRight) != 0 || stickRight, now, GamepadService.Nav.Right);
 
+            // Buttons fire once per press.
             if ((pressed & ButtonA) != 0) Confirm?.Invoke();
             if ((pressed & ButtonB) != 0) Back?.Invoke();
             if ((pressed & ButtonLeftShoulder) != 0) PreviousTab?.Invoke();
@@ -117,6 +129,7 @@ public sealed class GamepadService : IDisposable
         }
         catch (Exception ex)
         {
+            // A failed poll must never take the launcher down.
             Debug.WriteLine($"Controller input: {ex.Message}");
         }
     }
@@ -132,6 +145,7 @@ public sealed class GamepadService : IDisposable
         foreach (var r in _repeaters) r.Reset();
     }
 
+    /// <summary>Reads the connected pad. Looks for a controller only when none is known yet.</summary>
     private bool TryReadPad(out XInputGamepad pad)
     {
         pad = default;
@@ -142,7 +156,7 @@ public sealed class GamepadService : IDisposable
                 pad = state.Gamepad;
                 return true;
             }
-            _activeIndex = -1;
+            _activeIndex = -1;   // unplugged
         }
 
         for (var i = 0; i < 4; i++)
@@ -157,6 +171,7 @@ public sealed class GamepadService : IDisposable
         return false;
     }
 
+    /// <summary>Edge-triggered with a delay before repeating, for held directions.</summary>
     private sealed class Repeater
     {
         private bool _held;

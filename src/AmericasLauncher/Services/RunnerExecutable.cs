@@ -5,11 +5,13 @@ using System.Reflection.PortableExecutable;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>Install a single Windows runner in a folder shared with the player's game.</summary>
 internal static class RunnerExecutable
 {
     internal static async Task InstallAsync(HttpClient client, string url, string target, Func<bool> current,
         Action remember, Action<long, long?>? progress = null, CancellationToken token = default, Func<Stream, Task>? verify = null)
     {
+        // The selected folder and game executable can change while an HTTP request is pending.
         (long Length, DateTime Modified)? CheckTarget()
         {
             if (!Path.IsPathFullyQualified(target) || !current())
@@ -25,6 +27,7 @@ internal static class RunnerExecutable
         }
 
         var previous = CheckTarget();
+        // ResponseHeadersRead stops HttpClient's timeout when headers arrive. Bound the body too.
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(client.Timeout);
         token = timeout.Token;
@@ -57,13 +60,14 @@ internal static class RunnerExecutable
                 CheckExecutable(copy);
                 if (verify != null)
                 {
-                    timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+                    timeout.CancelAfter(Timeout.InfiniteTimeSpan);   // the player may be reading a question
                     await verify(copy);
                 }
             }
 
             token.ThrowIfCancellationRequested();
             if (previous != CheckTarget()) throw new IOException("The installed file changed. Try again.");
+            // Keep the previous executable until its replacement and the version in settings agree.
             if (previous != null) File.Replace(part, target, backup);
             else File.Move(part, target);
             owned = false;
@@ -90,6 +94,8 @@ internal static class RunnerExecutable
         }
     }
 
+    // Reject HTML error pages and files truncated inside a section, even on chunked transfers.
+    // This is a file format check, not proof of the publisher's identity.
     private static void CheckExecutable(Stream file)
     {
         try

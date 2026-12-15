@@ -14,6 +14,7 @@ namespace AmericasLauncher;
 
 public partial class MainWindow
 {
+    // Kept only while the launcher is open so another runner can be started between A and B.
     private readonly FrameReport?[] _frameReports = new FrameReport?[2];
     private readonly string[] _frameLabels = ["", ""];
 

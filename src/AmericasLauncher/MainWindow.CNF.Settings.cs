@@ -30,6 +30,7 @@ public partial class MainWindow
         var saves = FindSavesFolderIn(data);
         if (saves != null) return Path.GetDirectoryName(saves);
         if (!Directory.Exists(data)) return null;
+        // A first run can write settings.ini before a save exists. Avoid guessing between titles.
         var candidates = Directory.EnumerateDirectories(data)
             .Where(dir => File.Exists(Path.Combine(dir, "settings.ini"))).Take(2).ToList();
         return candidates.Count == 1 ? candidates[0] : null;
@@ -85,6 +86,8 @@ public partial class MainWindow
         var definitions = legacy.ToDictionary(pair => (pair.Item1, pair.s.Key), pair => pair.s);
         if (tabs != null && rows.Any(r => r.Setting != null))
         {
+            // The installed title's annotated entries supply both the vocabulary and the choices.
+            // A known entry whose comments were removed can still use its legacy definition.
             definitions.Clear();
             var fallback = legacy.ToDictionary(pair => (pair.Item1, pair.s.Key), pair => pair.s);
             foreach (var row in rows)
@@ -145,8 +148,9 @@ public partial class MainWindow
         LabelCnfInput(picker, monitorLabel);
         if (TryFindResource("ModernComboBox") is Style pickerStyle) picker.Style = pickerStyle;
         pickerRow.Children.Add(picker);
-        var monitorNotice = new TextBlock { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap,
+        var monitorNotice = new TextBlock { TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
+        monitorNotice.SetResourceReference(TextBlock.ForegroundProperty, "Text.Heading");
         pickerRow.Children.Add(monitorNotice);
         var updating = false;
         var peakField = NitsField("Peak luminance (nits)", 200, 10000, () => hdr.PeakNits, n => Save(hdr with { PeakNits = n }));
@@ -189,6 +193,7 @@ public partial class MainWindow
             var selection = LarpCityDisplay.Select(displays, hdr);
             var display = selection.Effective;
             var noticeText = selection.FallbackNotice;
+            // Older launcher configs have only the device ID. Remember its label the first time we see it.
             if (selection.Target is { } target && string.IsNullOrWhiteSpace(hdr.MonitorName))
             {
                 try { Save(hdr with { MonitorName = target.Name }); }
@@ -208,6 +213,7 @@ public partial class MainWindow
             updating = true;
             try
             {
+                // Replacing the selected item during SelectionChanged can clear the closed picker's label.
                 if (!picker.Items.Cast<ComboBoxItem>().Select(i => (i.Tag, i.Content))
                     .SequenceEqual(choices.Select(i => (i.Tag, i.Content))))
                     picker.ItemsSource = choices;
@@ -368,6 +374,7 @@ public partial class MainWindow
 
     private static void NameCnfButton(Button button, TextBlock caption)
     {
+        // Follow both visible strings when the language or recording state changes.
         var name = new MultiBinding { StringFormat = "{0} {1}" };
         name.Bindings.Add(new Binding(nameof(Button.Content)) { Source = button });
         name.Bindings.Add(new Binding(nameof(TextBlock.Text)) { Source = caption });
@@ -451,6 +458,7 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>True while a larp.exe from the runner's bin folder is running. Unreadable processes count as running.</summary>
     private static bool CnfGameRunning(string folder, Action<Process>? onMatch = null)
     {
         var exe = Path.GetFullPath(Path.Combine(folder, "bin", "larp.exe"));
@@ -462,6 +470,8 @@ public partial class MainWindow
         var running = false;
         foreach (var process in candidates)
         {
+            // GetProcessesByName returns an array of owned handles. Finish the scan even when the first
+            // copy is unreadable or an older game, since the newly started window can be further down.
             try
             {
                 if (process.HasExited) continue;
@@ -473,13 +483,17 @@ public partial class MainWindow
             }
             catch (Exception)
             {
-                running = true;
+                running = true;  // keep controls read-only if a matching name cannot be inspected
             }
             finally { process.Dispose(); }
         }
         return running;
     }
 
+    /// <summary>
+    /// Community CNF-Larp and Larp-AMD: watches the game process after Play. When the game that was seen running has closed,
+    /// settings.ini is read again and the page shows what it holds. Stops when the token is cancelled.
+    /// </summary>
     private void WatchCnfGameExit(string folder, CancellationToken token, LarpCityDisplay? destination)
     {
         var launched = DateTime.UtcNow;

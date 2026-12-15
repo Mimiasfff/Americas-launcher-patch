@@ -16,6 +16,8 @@ public partial class MainWindow
         return false;
     }
 
+    // The local save library lives under Paths.Root. Never remove that root or a folder the
+    // user supplied for a cache, game or runner. Only consider known builds and default caches.
     private Dictionary<string, Action> CoolStartTargets()
     {
         var targets = new Dictionary<string, Action>(StringComparer.OrdinalIgnoreCase);
@@ -28,7 +30,7 @@ public partial class MainWindow
         {
             foreach (var profile in _profiles.Where(p => !p.IsPageRunner))
             {
-                if (string.IsNullOrWhiteSpace(profile.Id) || profile.Id is "." or ".."
+                if (RunnerService.LinkedExe(profile) != null || string.IsNullOrWhiteSpace(profile.Id) || profile.Id is "." or ".."
                     || profile.Id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
                 Add(RunnerService.SourceDir(profile), () => _config.InstalledVersions.Remove(profile.Id));
             }
@@ -54,8 +56,7 @@ public partial class MainWindow
     {
         if (!Directory.Exists(path) || !AtOrUnder(path, Paths.DataHome) || ProtectedStoragePath(path)) return false;
         foreach (var other in new[] { _config.GameFolder, _config.GameExe, _config.NvidiaFolder, _config.ReVIctoryFolder,
-                     RunnerService.CustomCacheRoot, RunnerService.CustomRunnersRoot, RunnerService.VodkaRoot, FoxHoundFolderOverride,
-                     CnfFolderOverride, CnfCommunityFolderOverride, CnfAmdFolderOverride }.Concat(LinkedFolders()))
+                     RunnerService.CustomCacheRoot, RunnerService.CustomRunnersRoot, RunnerService.VodkaRoot })
         {
             if (AtOrUnder(path, other) || AtOrUnder(other, path)) return false;
         }

@@ -7,6 +7,7 @@ using AmericasLauncher.Models;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>Reads the English "; Values: ..." annotations emitted by LarpCity's settings/file.rs.</summary>
 internal static class CnfIni
 {
     internal sealed record Row(string Section, string Key, string Value, CnfSetting? Setting);
@@ -67,11 +68,13 @@ internal static class CnfIni
         return new CnfSetting(key, label, string.Join(" ", comments), values.ToArray());
     }
 
+    // Re-read before editing. Keep comments, other sections, BOM, newlines, and the runner's last-key-wins rule.
     public static void Save(string file, string section, string key, string value, string? expected, StringComparison keyComparison = StringComparison.Ordinal,
         Action? beforeReplace = null) => Update(file, text => SetValue(text, section, key, value, expected, keyComparison), beforeReplace);
 
     public static void Update(string file, Func<string, string> transform, Action? beforeReplace = null)
     {
+        // Serialize edits from launcher windows. The runner itself writes by rename.
         using var mutex = new Mutex(false, @"Local\AmericasLauncher.CnfSettings");
         try { if (!mutex.WaitOne(TimeSpan.FromSeconds(1))) throw new IOException("Settings are being saved by another window."); }
         catch (AbandonedMutexException) { }

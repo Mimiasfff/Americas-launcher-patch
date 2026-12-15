@@ -82,8 +82,7 @@ static partial class Patch
                 Directory.CreateDirectory(Path.GetDirectoryName(data)!);
                 File.Copy(Path.Combine(stage, "Data", "runners.json"), data);
             }
-            File.Replace(Path.Combine(stage, Exe), existing, null);
-            if (!IsCurrent(existing)) throw new InvalidDataException("Could not verify the updated Play copy.");
+            SaveUpgrade(Path.Combine(stage, Exe), existing);
         }
         finally
         {

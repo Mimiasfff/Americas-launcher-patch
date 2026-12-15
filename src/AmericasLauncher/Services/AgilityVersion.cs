@@ -5,6 +5,7 @@ using System.Reflection.PortableExecutable;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>Read a runner's Direct3D SDK version without loading it or copying the executable into memory.</summary>
 internal static class AgilityVersion
 {
     public static int? Read(string path)
@@ -28,6 +29,8 @@ internal static class AgilityVersion
         var exports = pe.ExportTableDirectory;
         if (exports.RelativeVirtualAddress <= 0 || exports.Size < 40) return null;
 
+        // An RVA can be in virtual padding without corresponding bytes on disk. Require
+        // the whole field to fit in the same file-backed section, including the terminator.
         bool TryRead(long rva, Span<byte> destination)
         {
             if (rva is <= 0 or > int.MaxValue) return false;
@@ -63,6 +66,7 @@ internal static class AgilityVersion
             var ordinal = BinaryPrimitives.ReadUInt16LittleEndian(field);
             if (ordinal >= functionCount || !TryRead(functions + 4L * ordinal, field)) return null;
             var address = Int32(field);
+            // An address inside the export directory is a forwarder string, not a version.
             if (address >= exports.RelativeVirtualAddress && address < (long)exports.RelativeVirtualAddress + exports.Size)
                 return null;
             if (TryRead(address, field) && Int32(field) > 0) return Int32(field);

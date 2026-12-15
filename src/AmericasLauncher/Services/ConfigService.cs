@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using AmericasLauncher.Models;
 
@@ -7,6 +9,8 @@ namespace AmericasLauncher.Services;
 
 public static class Paths
 {
+    // Resolve once. Adding or removing the marker while the launcher is open must
+    // never split a session's settings or save exports across two locations.
     public const string PortableMarker = "portable.txt";
     public const string PortableFolder = "LauncherData";
     public static readonly bool IsPortable = File.Exists(Path.Combine(LauncherUpdateService.InstallDir, PortableMarker));
@@ -22,8 +26,13 @@ public sealed class ConfigService
 {
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
+    /// <summary>config.json as it was before the last save: read when config.json itself cannot be.</summary>
     private static string BackupFile => Paths.ConfigFile + ".bak";
 
+    /// <summary>
+    /// Reads config.json. A file that cannot be read (cut off by a crash or a full disk, or edited by hand) is kept as
+    /// config.json.corrupt and the copy from before the last save is used; only without one do the defaults apply.
+    /// </summary>
     public AppConfig Load()
     {
         if (TryRead(Paths.ConfigFile) is { } config) return config;
@@ -32,10 +41,10 @@ public sealed class ConfigService
             if (File.Exists(Paths.ConfigFile))
             {
                 File.Copy(Paths.ConfigFile, Paths.ConfigFile + ".corrupt", overwrite: true);
-                File.Delete(Paths.ConfigFile);
+                File.Delete(Paths.ConfigFile);   // else the next save would keep the unreadable file as the .bak
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {   }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* the copy is only a help */ }
         return TryRead(BackupFile) ?? new AppConfig();
     }
 
@@ -51,8 +60,13 @@ public sealed class ConfigService
         }
     }
 
+    /// <summary>Raised when config.json cannot be written. The settings stay in memory for this session.</summary>
     public event Action<Exception>? SaveFailed;
 
+    /// <summary>
+    /// Writes config.json through a temporary file, so a crash while saving never leaves half a file, and keeps the
+    /// file it replaces as config.json.bak.
+    /// </summary>
     public void Save(AppConfig config)
     {
         try { SaveOrThrow(config); }
@@ -62,6 +76,7 @@ public sealed class ConfigService
         }
     }
 
+    // Installation must be able to undo its file replacement if settings cannot be committed.
     internal void SaveOrThrow(AppConfig config)
     {
         Directory.CreateDirectory(Paths.Root);
@@ -79,18 +94,32 @@ public sealed class ConfigService
         }
     }
 
+    /// <summary>
+    /// The runner list. It is read from Data\runners.json next to the exe; if that file is missing, unreadable or
+    /// broken, the copy built into the exe is used and written back, so the launcher still starts (and repairs itself).
+    /// Hand edits are kept until a build ships a different list; they are then saved as runners.json.bak.
+    /// </summary>
     public static List<RunnerProfile> LoadProfiles() =>
         LoadRunnerList(Path.Combine(AppContext.BaseDirectory, "Data", "runners.json"), ReadEmbeddedRunners());
 
     internal static List<RunnerProfile> LoadRunnerList(string path, string embedded)
     {
-        var shippedPath = path + ".shipped";
+        var shippedPath = path + ".shipped";   // the built-in list the file was last written from
         var onDisk = TryReadText(path);
         if (ParseRunners(embedded) is not { } bundled)
             return onDisk == null ? new() : ParseRunners(onDisk) ?? new();
-        if (onDisk == null && File.Exists(path)) return bundled;
+        if (onDisk == null && File.Exists(path)) return bundled;  // locked, not missing
         var shipped = TryReadText(shippedPath);
+        // Mimi Play copies from 3.2.1 through 3.3.0 shipped the same list without a marker.
+        // Treat only that exact list as stock, allowing either Windows or Git line endings.
+        const string oldList = "FB25FBD390E07B00017CE5D0F64F8455DC31A7193A05529E577DE43EA0C723B6";
+        if (shipped == null && onDisk != null && onDisk != embedded &&
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(onDisk.Replace("\r\n", "\n")))) == oldList)
+            shipped = onDisk;
 
+        // Older versions didn't write a marker. Without a readable baseline we
+        // cannot distinguish a hand edit from a previous version's defaults.
+        // Record this build as the baseline and leave a valid file byte for byte.
         if (onDisk != null && (onDisk == embedded || shipped == embedded || shipped == null || ParseRunners(shipped) == null)
             && ParseRunners(onDisk) is { } kept)
         {
@@ -98,6 +127,7 @@ public sealed class ConfigService
             return kept;
         }
 
+        // Replace and back up in one operation. A failed backup must leave the only copy of a hand edit intact.
         string? backup = null;
         if (onDisk != null && (onDisk != shipped || ParseRunners(onDisk) == null))
             backup = File.Exists(path + ".bak") ? $"{path}.{Guid.NewGuid():N}.bak" : path + ".bak";

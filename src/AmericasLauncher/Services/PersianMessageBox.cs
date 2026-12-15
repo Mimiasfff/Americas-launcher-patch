@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>Right-to-left launcher messages with Persian or Arabic buttons, including on an English Windows installation.</summary>
 internal static class PersianMessageBox
 {
     public static MessageBoxResult Show(Window? owner, string text, string caption, MessageBoxButton buttons, MessageBoxImage icon)
@@ -14,6 +16,7 @@ internal static class PersianMessageBox
         owner ??= Application.Current?.MainWindow;
         if (owner?.IsVisible != true) owner = null;
 
+        // Closing a confirmation must never count as approval.
         var result = buttons switch
         {
             MessageBoxButton.OK => MessageBoxResult.OK,
@@ -55,13 +58,29 @@ internal static class PersianMessageBox
                 FontSize = 14,
                 Margin = new Thickness(0, 0, 0, 8)
             });
+        // A Windows path in its own final paragraph must wrap left to right even
+        // when the surrounding instructions are Arabic or Persian.
+        var message = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 14, LineHeight = 24 };
+        FrameworkElement body = message;
+        int split = text.LastIndexOf("\n\n", StringComparison.Ordinal);
+        if (split >= 0 && Path.IsPathFullyQualified(text.AsSpan(split + 2)) && !text.AsSpan(split + 2).Contains('\n'))
+        {
+            message.Text = text[..split];
+            var path = new TextBlock
+            {
+                Text = text[(split + 2)..], Tag = "ProperName", FlowDirection = FlowDirection.LeftToRight,
+                TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Right, FontSize = 14, LineHeight = 24,
+                Margin = new Thickness(0, 24, 0, 0)
+            };
+            body = new StackPanel { Children = { message, path } };
+        }
         content.Children.Add(new ScrollViewer
         {
             MaxHeight = Math.Max(100, SystemParameters.WorkArea.Height - 220),
             MaxWidth = 620,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 14, LineHeight = 24 }
+            Content = body
         });
 
         var bar = new StackPanel
@@ -107,6 +126,7 @@ internal static class PersianMessageBox
         }
         content.Children.Add(bar);
         dialog.Content = content;
+        ThemeService.ApplyWindowTheme(dialog);
         dialog.ShowDialog();
         return result;
     }

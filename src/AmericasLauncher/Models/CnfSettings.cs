@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-only
 namespace AmericasLauncher.Models;
 
+/// <summary>One option of the CNF game's F10 menu, written to its settings.ini. Values[0] is "default" (the game's own value).</summary>
 public sealed record CnfSetting(string Key, string Label, string Hint, (string Value, string Text)[] Values)
 {
     public string Default => Values[0].Value;
 }
 
+/// <summary>
+/// Generated from the settings.ini of the CNF game (its [picture] and [untested] sections, which the F10 menu shows).
+/// Picture is shown directly; Untested goes under Other settings.
+/// </summary>
 public static class CnfSettings
 {
     public static readonly CnfSetting[] Picture =

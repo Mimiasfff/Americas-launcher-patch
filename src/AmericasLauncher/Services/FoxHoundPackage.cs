@@ -18,6 +18,8 @@ internal static class FoxHoundPackage
         }
     }
 
+    // Choose folder can point at a directory containing files the launcher doesn't own.
+    // Only replace files shipped in this ZIP. Never swap out the whole directory or reuse .old / .new.
     internal static void Install(string archive, string target, params string[] protectedPaths)
     {
         if (!Path.IsPathFullyQualified(target))
@@ -55,6 +57,8 @@ internal static class FoxHoundPackage
                 return;
             }
 
+            // Validate every destination before replacing the first file. Keep rollback copies
+            // next to the installation so moves stay on the same volume.
             var files = Directory.EnumerateFiles(incoming, "*", SearchOption.AllDirectories)
                 .Select(file => Path.GetRelativePath(incoming, file)).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
             var checkedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -103,7 +107,7 @@ internal static class FoxHoundPackage
             if (!keepBackup)
             {
                 try { Directory.Delete(work, recursive: true); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {   }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Leave the uniquely named temporary folder. */ }
             }
         }
     }

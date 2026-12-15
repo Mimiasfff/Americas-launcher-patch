@@ -71,6 +71,7 @@ public partial class MainWindow
         layout.Children.Add(image);
         win.Content = layout;
 
+        // Invalidate an outstanding decode even when Refresh selects the same name.
         int generation = 0;
         var decode = new SemaphoreSlim(1, 1);
         void ClearPreview()
@@ -90,6 +91,7 @@ public partial class MainWindow
             var selectedFolder = folder;
             try
             {
+                // Scrolling quickly through a large list must not allocate one full bitmap per keypress.
                 await decode.WaitAsync(token);
                 BitmapSource preview;
                 try

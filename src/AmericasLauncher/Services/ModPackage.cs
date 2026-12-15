@@ -8,6 +8,7 @@ namespace AmericasLauncher.Services;
 
 internal static class ModPackage
 {
+    // Keep the validated file open until every chosen runner has been updated.
     private static FileStream ScratchFile() => new(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()),
         FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920,
         FileOptions.Asynchronous | FileOptions.DeleteOnClose);
@@ -57,6 +58,7 @@ internal static class ModPackage
 
     internal static void CheckDll(Stream dll, bool requireX64 = false)
     {
+        // An HTTP success may be an HTML error page. Read headers only, never load downloaded code.
         dll.Position = 0;
         using var pe = new PEReader(dll, PEStreamOptions.LeaveOpen);
         var headers = pe.PEHeaders;
@@ -86,6 +88,8 @@ internal static class ModPackage
             throw new IOException("The runner folder changed during the download. Try again.");
         var target = Target(folder, name);
         Directory.CreateDirectory(folder);
+        // Only the final rename touches the installed file. A full disk or locked target
+        // must leave the previous version usable, even on a different drive from TEMP.
         var stage = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
         var created = false;
         try

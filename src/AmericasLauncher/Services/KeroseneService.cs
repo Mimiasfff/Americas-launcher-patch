@@ -8,6 +8,11 @@ using System.Text.RegularExpressions;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// Kerosene (ACDevkit/Kerosene). A release has two zips and a SHA-256 list: the VIctory/darner zip and the larp zip.
+/// The zip's install.bat does the install (with a folder argument, /y and /nopause), and its update.bat updates every
+/// copy it knows about. The zip is verified against the SHA-256 list before anything runs.
+/// </summary>
 public static class KeroseneService
 {
     public const string RepoUrl = "https://github.com/ACDevkit/Kerosene";
@@ -23,6 +28,7 @@ public static class KeroseneService
 
     private static HttpClient CreateClient()
     {
+        // The handler answers from GitHub's release pages when the API's request limit is used up.
         var client = new HttpClient(new GitHubRateLimitHandler()) { Timeout = TimeSpan.FromMinutes(10) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("AmericasLauncher");
         return client;
@@ -30,14 +36,20 @@ public static class KeroseneService
 
     private static string LocalApp => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
+    /// <summary>Where the downloaded packages are kept, one folder per release tag and zip.</summary>
     public static string Root => Path.Combine(LocalApp, "AmericasLauncher", "kerosene");
 
+    /// <summary>Kerosene's own list of every folder it is installed in (written by its installer).</summary>
     public static string InstallsFile => Path.Combine(LocalApp, "Kerosene", "installs.txt");
 
     public enum Kind { Victory, Larp }
 
     public sealed record Release(string Tag, string VictoryUrl, string LarpUrl, string SumsUrl);
 
+    /// <summary>
+    /// The newest non-draft release that has both zips and the SHA-256 list. Prereleases are included, because the
+    /// current Kerosene releases are alphas (the "latest" API endpoint skips those).
+    /// </summary>
     public static async Task<Release> FetchLatestAsync(CancellationToken ct = default)
     {
         string json;
@@ -65,6 +77,10 @@ public static class KeroseneService
         throw new InvalidOperationException("No Kerosene release with both zips and a SHA256SUMS file was found.");
     }
 
+    /// <summary>
+    /// Makes sure the zip is downloaded, checked against the SHA-256 list and extracted, and returns the folder that
+    /// holds install.bat and update.bat.
+    /// </summary>
     public static async Task<string> PrepareAsync(Release release, Kind kind, CancellationToken ct = default)
     {
         var zipUrl = kind == Kind.Victory ? release.VictoryUrl : release.LarpUrl;
@@ -102,6 +118,7 @@ public static class KeroseneService
             ?? throw new InvalidOperationException("install.bat was not found in the Kerosene zip.");
     }
 
+    /// <summary>The copies Kerosene's installer has recorded (one line each). Empty when there are none.</summary>
     public static List<string> InstalledEntries()
     {
         try
@@ -113,6 +130,7 @@ public static class KeroseneService
         catch (IOException) { return new List<string>(); }
     }
 
+    /// <summary>The line in a sha256sum-style list ("hash  name" or "hash *name") for the given file name.</summary>
     private static string? ExpectedHash(string sums, string fileName)
     {
         foreach (var line in sums.Split('\n'))
@@ -125,6 +143,7 @@ public static class KeroseneService
         return null;
     }
 
+    /// <summary>The folder with install.bat: the package root, or the shallowest folder below it that has one.</summary>
     private static string? FindInstallerFolder(string root)
     {
         if (!Directory.Exists(root)) return null;

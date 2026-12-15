@@ -3,8 +3,10 @@ using System.IO;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>Fallback for a missing or incomplete vcvars64 environment. Never change the user's PATH.</summary>
 internal sealed record MsvcEnvironment(string Bin, string Lib, string Include)
 {
+    // A newer but partially installed SDK is not usable. Keep headers and libraries on the same version.
     private static IEnumerable<string> Versions(string parent) =>
         Directory.Exists(parent)
             ? Directory.EnumerateDirectories(parent)
@@ -49,6 +51,8 @@ internal sealed record MsvcEnvironment(string Bin, string Lib, string Include)
             lines.Add("set \"VSCMD_SKIP_SENDTELEMETRY=1\"");
             lines.Add($"call \"{vcvars}\" >NUL 2>&1");
         }
+        // Check in the child shell, after vcvars has run. A stale, non-empty LIB can fail in exactly the
+        // same way as an empty one. Use cmd's search in the named variable, not the current directory.
         if (vcvars != null || fallback == null)
         {
             lines.Add("for %%L in (msvcrt.lib kernel32.lib ucrt.lib) do if \"%%~$LIB:L\"==\"\" goto al_msvc_fallback");
@@ -59,6 +63,7 @@ internal sealed record MsvcEnvironment(string Bin, string Lib, string Include)
         if (fallback != null)
         {
             lines.Add("echo [..] Using the x64 C++ tools and Windows SDK folders directly for this build.");
+            // Percent signs in a literal folder name must survive batch expansion.
             lines.Add($"set \"PATH={fallback.Bin.Replace("%", "%%")};%PATH%\"");
             lines.Add($"set \"LIB={fallback.Lib.Replace("%", "%%")};%LIB%\"");
             lines.Add($"set \"INCLUDE={fallback.Include.Replace("%", "%%")};%INCLUDE%\"");

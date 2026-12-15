@@ -8,6 +8,7 @@ using Windows.Win32.Storage.FileSystem;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>Move only into an unused location. Only a private staging folder can be removed recursively.</summary>
 internal static class FolderTransfer
 {
     internal sealed class LeftoverException(string message) : IOException(message);
@@ -15,7 +16,7 @@ internal static class FolderTransfer
     private sealed record Entry(string RelativePath, bool Directory, long Length, DateTime Modified, bool ReadOnly);
     private readonly record struct FileId(uint Volume, ulong Index);
 
-    private static void CheckPath(string path)
+    internal static void CheckPath(string path)
     {
         if (!Path.IsPathFullyQualified(path) || Directory.GetParent(Path.TrimEndingDirectorySeparator(path)) == null)
             throw new IOException("Choose a folder below the drive root.");
@@ -33,6 +34,7 @@ internal static class FolderTransfer
         {
             foreach (var item in dir.EnumerateFileSystemInfos())
             {
+                // NTFS parent listings can report a stale directory timestamp on immediate rollback.
                 if (item is DirectoryInfo) item.Refresh();
                 if ((item.Attributes & FileAttributes.ReparsePoint) != 0)
                     throw new IOException("Cannot move a linked file or folder: " + item.FullName);
@@ -59,21 +61,22 @@ internal static class FolderTransfer
     }
 
     internal static void Move(string source, string target, IProgress<(long Done, long Total)> progress, long total,
-        bool allowEmpty = false)
+        bool allowEmpty = false, Action<string>? verifyCopy = null)
     {
         CheckTarget(source, target, allowEmpty);
         if (!string.Equals(Path.GetPathRoot(source), Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase))
         {
-            CopyThenRemove(source, target, progress, total, allowEmpty);
+            CopyThenRemove(source, target, progress, total, allowEmpty, verifyCopy);
             return;
         }
+        // A same-volume rename that fails (locked file, concurrent writer, etc.) is not a request to merge.
         if (allowEmpty && Directory.Exists(target)) Directory.Delete(target);
         Directory.Move(source, target);
         progress.Report((total, total));
     }
 
     internal static void CopyThenRemove(string source, string target, IProgress<(long Done, long Total)> progress, long total,
-        bool allowEmpty = false)
+        bool allowEmpty = false, Action<string>? verifyCopy = null)
     {
         CheckTarget(source, target, allowEmpty);
         var snapshot = ReadTree(source).OrderBy(entry => entry.RelativePath, StringComparer.Ordinal).ToArray();
@@ -109,6 +112,7 @@ internal static class FolderTransfer
                 if (item.ReadOnly) new FileInfo(path).IsReadOnly = true;
             }
 
+            verifyCopy?.Invoke(staging);
             if (!snapshot.SequenceEqual(ReadTree(source).OrderBy(item => item.RelativePath, StringComparer.Ordinal)))
                 throw new IOException("The source folder changed while copying. No files were moved.");
             CheckTarget(source, target, allowEmpty);
@@ -121,6 +125,8 @@ internal static class FolderTransfer
             throw;
         }
 
+        // Leave any late arrivals alone. After publication, a cleanup failure must keep
+        // the complete destination active and tell the player where the old copy remains.
         try
         {
             foreach (var item in snapshot.Reverse())
@@ -153,6 +159,8 @@ internal static class FolderTransfer
         return new(info.dwVolumeSerialNumber, ((ulong)info.nFileIndexHigh << 32) | info.nFileIndexLow);
     }
 
+    // Git marks its object packs read-only. Delete only the verified name without
+    // changing attributes on a locked file or any hard links in another checkout.
     private static void DeleteReadOnlyOriginal(string path, Entry item, FileId copied)
     {
         using var handle = PInvoke.CreateFile(path, (uint)(FILE_ACCESS_RIGHTS.DELETE | FILE_ACCESS_RIGHTS.FILE_READ_ATTRIBUTES),

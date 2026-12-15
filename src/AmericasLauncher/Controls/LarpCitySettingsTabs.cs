@@ -7,6 +7,7 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher.Controls;
 
+/// <summary>Placement follows LarpCity's F10 settings/look.rs. Values still come from the installed runner.</summary>
 internal sealed class LarpCitySettingsTabs(bool bindingsExpanded, Action<bool> rememberBindingsExpanded)
 {
     private static readonly (string Tab, string Section, string Keys)[] Layout =
@@ -39,6 +40,7 @@ internal sealed class LarpCitySettingsTabs(bool bindingsExpanded, Action<bool> r
         ("Water and volumetrics", Untested, "")
     ];
     private const string Untested = "Untested: read by the title, their effect here is not known";
+    // controls.ini keys name pad buttons. Group them by the in-game action shown to the player.
     private static readonly (string Title, string[] Keys)[] BindingGroups =
     [
         ("Movement and interaction", ["move_up", "move_down", "move_left", "move_right", "walk", "crouch", "sprint", "reload", "interact"]),
@@ -146,6 +148,8 @@ internal sealed class LarpCitySettingsTabs(bool bindingsExpanded, Action<bool> r
                 AddSection(content, section, rows, AutomationHeadingLevel.Level2);
             }
             if (content.Children.Count == 0) continue;
+            // Keep the segmented style even while a tab is being detached during a settings refresh.
+            // The default WPF tab template tries to bind to a TabControl that is no longer its parent.
             var tab = new TabItem { Style = tabs.ItemContainerStyle, Header = group.Key, Tag = group.Key, Content = content };
             tabs.Items.Add(tab);
             if (group.Key == selected) tabs.SelectedItem = tab;

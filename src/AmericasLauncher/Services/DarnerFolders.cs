@@ -4,6 +4,7 @@ using System.Text;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>Read Darner's F1 choices without applying a move or changing the process environment.</summary>
 internal sealed record DarnerFolders(string? Data, string? ChosenHome, string? PreviousHome)
 {
     internal static string DefaultHome => Path.Combine(
@@ -12,6 +13,8 @@ internal sealed record DarnerFolders(string? Data, string? ChosenHome, string? P
     internal static DarnerFolders Read(string gameFolder) =>
         Read(DefaultHome, gameFolder, Environment.GetEnvironmentVariable);
 
+    // darner-core/src/folders.rs: folders.txt always stays in the original home. A move
+    // copies, so both trees can contain valid, different saves. Only Darner can finish it.
     internal static DarnerFolders Read(string original, string gameFolder, Func<string, string?> environment)
     {
         string? Outside(string name) => environment(name + "_PICKED") == "1" ? null : environment(name);
@@ -24,6 +27,7 @@ internal sealed record DarnerFolders(string? Data, string? ChosenHome, string? P
             if (path.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || path.Contains('*') || path.Contains('?'))
                 throw new IOException("Invalid Darner path.");
             if (Path.IsPathFullyQualified(path)) return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            // Darner is launched with the executable's folder as its current directory.
             if (Path.IsPathRooted(path) || !Path.IsPathFullyQualified(gameFolder))
                 throw new IOException("Unknown working directory for Darner.");
             return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path, gameFolder));
@@ -39,6 +43,8 @@ internal sealed record DarnerFolders(string? Data, string? ChosenHome, string? P
                 var values = ReadChoices(Path.Combine(original, "folders.txt"));
                 if (!values.TryGetValue("DARNER_HOME", out var choice) && !values.ContainsKey("MOVE_HOME_FROM"))
                 {
+                    // Older builds used the VIctory names. Never let a leftover legacy value
+                    // overrule an explicit Darner choice, including a reset to the default.
                     data ??= Resolve(environment("VICTORY_DATA_DIR"));
                     choice = environment("VICTORY_HOME");
                 }
@@ -51,6 +57,8 @@ internal sealed record DarnerFolders(string? Data, string? ChosenHome, string? P
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
+            // A locked or malformed file is not permission to switch back to an older save.
+            // An explicit data directory is independent of the file.
             return new(data, home, previous);
         }
     }

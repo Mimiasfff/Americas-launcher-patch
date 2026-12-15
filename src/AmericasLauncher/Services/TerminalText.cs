@@ -20,6 +20,7 @@ internal static partial class TerminalText
 
     internal readonly record struct Segment(string Text, Style Style);
 
+    // CSI includes color, style, and cursor commands. Require a control prefix so ordinary brackets survive.
     [GeneratedRegex(@"(?:\x1B\[|\x9B)([0-?]*)([ -/]*)([@-~])")]
     private static partial Regex ControlSequence();
 

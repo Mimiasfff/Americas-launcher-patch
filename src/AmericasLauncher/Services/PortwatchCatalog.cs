@@ -7,6 +7,7 @@ namespace AmericasLauncher.Services;
 
 internal sealed record ModReport(string Build, string Name, int Yes, int Total)
 {
+    // The same threshold used by the Portwatch shelf. Keep the sample size visible.
     public bool Positive => Yes >= Total * 0.75;
     public string Label => $"{Name}  {Yes}/{Total}";
 }
@@ -15,7 +16,9 @@ internal sealed record PortwatchMod(string Id, string Name, string Repo, string 
     string[] Also, string Description, string Version, int Likes, int Stars, DateTimeOffset Listed,
     IReadOnlyList<ModReport> Reports)
 {
-    public string ProjectUrl => $"https://portwatch-vi.xyz/mods/#{Uri.EscapeDataString(Id)}";
+    public ModListing? Listing { get; init; }
+    public bool HasVotes { get; init; } = true;
+    public string ProjectUrl => Listing?.Guide ?? $"https://portwatch-vi.xyz/mods/#{Uri.EscapeDataString(Id)}";
     public string RepoUrl => $"https://{Host}/{Repo}";
     public string Author => Repo.Split('/')[0];
     public string? BuiltIn => (Host + "/" + Repo).ToLowerInvariant() switch
@@ -30,13 +33,13 @@ internal sealed record PortwatchMod(string Id, string Name, string Repo, string 
     };
 
     public bool CanCheckRelease => Host == "github.com" && Category != "launchers" && BuiltIn == null
-        && !Repo.Equals("letilav0/VISE", StringComparison.OrdinalIgnoreCase);
+        && !Repo.Equals("letilav0/VISE", StringComparison.OrdinalIgnoreCase); // Loader setup replaces files beside the executable.
 
     public bool Matches(string search, string? category, string? build)
     {
         if (category != null && Category != category && !Also.Contains(category)) return false;
         if (build != null && !Reports.Any(r => r.Build == build && r.Positive)) return false;
-        return search.Length == 0 || Name.Contains(search, StringComparison.OrdinalIgnoreCase)
+        return search.Length == 0 || Listing?.Matches(search) == true || Name.Contains(search, StringComparison.OrdinalIgnoreCase)
             || Repo.Contains(search, StringComparison.OrdinalIgnoreCase)
             || Description.Contains(search, StringComparison.OrdinalIgnoreCase);
     }
@@ -48,9 +51,28 @@ internal sealed record PortwatchCatalog(IReadOnlyList<PortwatchMod> Mods, bool S
     {
         ["menus"] = "Mod menus", ["hooks"] = "Script hooks", ["graphics"] = "Graphics",
         ["fixes"] = "Fixes", ["fun"] = "Fun", ["multiplayer"] = "Multiplayer",
-        ["launchers"] = "Launchers", ["other"] = "Other"
+        ["driving"] = "Driving", ["audio"] = "Audio", ["camera"] = "Camera",
+        ["performance"] = "Performance", ["progress"] = "Progress", ["activities"] = "Activities",
+        ["gameplay"] = "Gameplay", ["launchers"] = "Launchers", ["other"] = "Other"
     };
 
+    internal static PortwatchCatalog FromListings(IReadOnlyList<ModListing> listings, PortwatchCatalog? votes = null)
+    {
+        var mods = listings.Select(entry =>
+        {
+            // Slugs differ between the two sites. Carry votes only across identical repositories.
+            var match = votes?.Mods.FirstOrDefault(m => m.Host == "github.com"
+                && string.Equals(m.Repo, entry.Repo, StringComparison.OrdinalIgnoreCase));
+            var key = entry.Category == "Script hooks" ? "hooks" : entry.Category.ToLowerInvariant();
+            return new PortwatchMod(entry.Id, entry.Name, entry.Repo, "github.com",
+                Categories.ContainsKey(key) ? key : "other", [], entry.Summary, entry.Version,
+                match?.Likes ?? 0, entry.Stars, entry.Added, match?.Reports ?? []) { Listing = entry, HasVotes = match != null };
+        }).ToArray();
+        return new(mods, votes == null || votes.SnapshotOnly);
+    }
+
+    // The published snapshot supplies descriptions, release tags and hidden/archived flags.
+    // The public Lab feed supplies the current listings and compatibility votes, not download URLs.
     internal static PortwatchCatalog Parse(JsonElement snapshot, JsonElement live)
     {
         bool hasLive = HasMods(live);
@@ -83,7 +105,7 @@ internal sealed record PortwatchCatalog(IReadOnlyList<PortwatchMod> Mods, bool S
             if (host == "") continue;
             if (original.ValueKind != JsonValueKind.Undefined &&
                 !string.Equals(repo, Text(original, "repo"), StringComparison.OrdinalIgnoreCase))
-                gh = default;
+                gh = default; // A renamed listing must not inherit another project's metadata.
 
             string category = Text(row, "category");
             string[] also = ArrayField(row, "also").Where(x => x.ValueKind == JsonValueKind.String)

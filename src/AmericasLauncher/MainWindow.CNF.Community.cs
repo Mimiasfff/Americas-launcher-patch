@@ -7,10 +7,16 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+/// <summary>
+/// The community runners. Community CNF-Larp (larpcity/larp) installs the FULL builds:
+/// Windows NVIDIA builds use -windows-nvidia-FULL.zip or, since v1.2.0, -windows-FULL.zip.
+/// Install of the newest release over an installed folder downloads the matching -UPDATE.zip instead.
+/// Larp-AMD (iceboerg00/larp-amd) downloads its release zip, skipping update zips.
+/// </summary>
 public partial class MainWindow
 {
-    private const string CommunityApi = "https://api.github.com/repos/larpcity/larp";
-    private const string CommunityPage = "https://github.com/larpcity/larp";
+    private const string CommunityApi = "https://git.larpcity.xyz/api/v1/repos/larpcity/larp";
+    private const string CommunityPage = "https://git.larpcity.xyz/larpcity/larp";
     private const string AmdApi = "https://api.github.com/repos/iceboerg00/larp-amd";
     private const string AmdPage = "https://github.com/iceboerg00/larp-amd";
     private const string GimzzyApi = "https://git.gtahub.st/api/v1/repos/gimzzy/GimzzyLarp";
@@ -32,6 +38,7 @@ public partial class MainWindow
         return doc.RootElement.Clone();
     }
 
+    /// <summary>Prefer the explicit Windows NVIDIA name. Only a manual AMD selection may use a Radeon build.</summary>
     private string SelectedCommunityPlatform => string.IsNullOrWhiteSpace(_config.CnfCommunityPlatform) ? "Windows-Nvidia" : _config.CnfCommunityPlatform;
 
     private static string CommunityFullUrl(JsonElement release, string platform = "Windows-Nvidia")
@@ -69,6 +76,9 @@ public partial class MainWindow
         return windowsFull ?? "";
     }
 
+    /// <summary>
+    /// The download of a Larp-AMD release: its first zip that is not an update zip; "" when there is none.
+    /// </summary>
     private static string AmdZipUrl(JsonElement release)
     {
         if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return "";
@@ -82,6 +92,10 @@ public partial class MainWindow
         return "";
     }
 
+    /// <summary>
+    /// The UPDATE zip that belongs to a FULL zip of the same release: the same name ending in -UPDATE.zip.
+    /// Null when the release has none.
+    /// </summary>
     private static string? CommunityUpdateUrl(JsonElement release, string fullUrl)
     {
         const string full = "-FULL.zip";
@@ -99,6 +113,8 @@ public partial class MainWindow
         return null;
     }
 
+    // Compare the installed platform as well as the version. In particular,
+    // an AMD and an NVIDIA release can have the very same tag.
     private string? CommunityPlatformWarning()
     {
         if (CnfActive != CnfRunner.Community || !CnfInstalled) return null;
@@ -110,6 +126,7 @@ public partial class MainWindow
     private static bool CommunityCanUpdate(string folder, string platform = "Windows-Nvidia") =>
         LarpCityBuild.CanUpdate(folder, platform);
 
+    /// <summary>The download that Install uses for a release of the given community runner.</summary>
     private static string CommunityDownloadUrl(CnfRunner runner, JsonElement release, string platform = "Windows-Nvidia") =>
         runner switch
         {
@@ -118,6 +135,7 @@ public partial class MainWindow
             _ => CommunityFullUrl(release, platform),
         };
 
+    /// <summary>The download of a Gimzzy release: its GimzzyLarp*.zip asset; "" when there is none.</summary>
     private static string GimzzyZipUrl(JsonElement release)
     {
         if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return "";
@@ -133,6 +151,7 @@ public partial class MainWindow
         return "";
     }
 
+    /// <summary>The Linux FULL zip of a Community CNF-Larp release, "" when there is none.</summary>
     private static string CommunityLinuxUrl(JsonElement release)
     {
         if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return "";
@@ -148,6 +167,11 @@ public partial class MainWindow
         return "";
     }
 
+    /// <summary>
+    /// Install old for Community CNF-Larp: one entry per build and zip kind of a release, as on its release page:
+    /// "Windows FULL", "Windows UPDATE", "Linux FULL", "Linux UPDATE", "Windows AMD FULL" and "Windows AMD UPDATE".
+    /// An UPDATE entry is only listed when the release has that zip. Builds the release does not have are left out.
+    /// </summary>
     private static List<(string Label, string Url)> CommunityBuilds(JsonElement release, string platform = "Windows-Nvidia")
     {
         var builds = new List<(string Label, string Url)>();
@@ -169,6 +193,11 @@ public partial class MainWindow
         return builds;
     }
 
+    /// <summary>
+    /// Finds the newest stable release that has a downloadable zip and keeps its tag and download.
+    /// Prereleases (release candidates, test builds) are skipped, so Install last and the update dot never offer one;
+    /// Install old still lists them. Only when no stable release has a zip is the newest prerelease used.
+    /// </summary>
     private async Task<bool> CommunityFetchLatestAsync()
     {
         try
@@ -218,6 +247,7 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Use the release file name to match each FULL asset to its UPDATE asset.</summary>
     private static string CommunityFileName(string url) =>
         Uri.UnescapeDataString(Path.GetFileName(new Uri(url).LocalPath));
 }

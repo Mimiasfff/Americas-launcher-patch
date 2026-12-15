@@ -10,6 +10,13 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+// Release Notes page. The notes are still the embedded release-notes/*.md files, unchanged; this only
+// reads them more carefully and draws them as a version timeline plus a reading pane:
+//  - "Area: text" lines (and the ### headings of older notes) are grouped under their area,
+//  - "Area: Kind: text" gives the line a coloured tag (New, Improved, Fixed, Security, ...) and each release can be
+//    filtered by it,
+//  - [text](url) links, **bold** and `code` render as links, bold and code instead of raw markdown,
+//  - "Contributions" (older notes: "Pull requests" or "Contributors") is its own list at the end: who did what.
 public partial class MainWindow
 {
     private sealed record ReleaseChange(string Text, List<string> Subs, string? Kind);
@@ -44,9 +51,28 @@ public partial class MainWindow
 
             FillReleaseList();
         }
-        catch {   }
+        catch { /* release notes are optional */ }
     }
 
+    private void RefreshReleaseNotesTheme()
+    {
+        if (!_releaseNotesLoaded) return;
+        var selectedTag = (ReleaseVersionList.SelectedItem as ListBoxItem)?.Tag as ReleaseNote;
+        FillReleaseList();
+        if (selectedTag != null)
+        {
+            foreach (var item in ReleaseVersionList.Items)
+            {
+                if (item is ListBoxItem lbi && lbi.Tag is ReleaseNote note && note.Tag == selectedTag.Tag)
+                {
+                    ReleaseVersionList.SelectedItem = lbi;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Version lines newest first; the first real entry is selected.
     private void FillReleaseList()
     {
         ReleaseVersionList.Items.Clear();
@@ -57,6 +83,7 @@ public partial class MainWindow
             var line = $"{note.Version.Major}.{note.Version.Minor}";
             if (i == 0 || line != $"{_releaseNotes[i - 1].Version.Major}.{_releaseNotes[i - 1].Version.Minor}")
                 ReleaseVersionList.Items.Add(TimelineHeader(line, _releaseNotes.Count(n => n.Version.Major == note.Version.Major && n.Version.Minor == note.Version.Minor), first: i == 0));
+            // Version (and its tag) on the left, the number of changes, quiet, on the right.
             var row = new DockPanel { LastChildFill = true };
             int count = note.Groups.Sum(g => g.Changes.Count);
             var countText = new TextBlock
@@ -90,6 +117,7 @@ public partial class MainWindow
             ReleaseReader.ScrollToTop();
             if (SystemParameters.ClientAreaAnimation)
             {
+                // A short rise-and-fade so switching versions reads as a page turn, not a flicker.
                 var shift = new TranslateTransform(0, 8);
                 ReleaseReaderContent.RenderTransform = shift;
                 var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
@@ -120,6 +148,7 @@ public partial class MainWindow
             var line = raw.TrimEnd('\r');
             var trimmed = line.Trim();
             if (trimmed.Length == 0) continue;
+            // The credits are the last part of a note. A list of names after the list of contributions repeats it.
             var key = trimmed.TrimStart('#', ' ', '*').TrimEnd(':', ' ', '*');
             if (IsNamesHeading(key) && contributions.Count > 0) break;
             if (IsNamesHeading(key) || IsContributionsHeading(key)) { inContributions = true; continue; }
@@ -132,7 +161,7 @@ public partial class MainWindow
                 var heading = CleanHeading(trimmed.TrimStart('#'));
                 inContributions = false;
                 if (heading.Contains("What's New", StringComparison.OrdinalIgnoreCase)) { headingArea = headingKind = null; continue; }
-                headingKind = KindOf(heading);
+                headingKind = KindOf(heading);   // "### Fixes": a tag for its lines, not an area
                 headingArea = heading.Length == 0 || headingKind != null ? null : heading;
                 last = null;
                 continue;
@@ -146,6 +175,7 @@ public partial class MainWindow
 
             if (bullet && indent >= 2 && last != null) { last.Subs.Add(body); continue; }
 
+            // "Area: Kind: text", with either part left out.
             string? area = headingArea, kind = headingKind;
             bool areaRead = false;
             for (var m = AreaPrefix.Match(body); m.Success && !m.Groups["area"].Value.Contains("http", StringComparison.OrdinalIgnoreCase); m = AreaPrefix.Match(body))
@@ -161,6 +191,7 @@ public partial class MainWindow
             GroupFor(area).Changes.Add(last);
         }
 
+        // Areas in the order the note mentions them, loose lines last; inside an area, what is new comes before fixes.
         var ordered = groups.OrderBy(g => g.Area == null ? 1 : 0)
             .Select(g => g with { Changes = g.Changes.OrderBy(c => KindRank(c.Kind)).ToList() }).ToList();
         return new ReleaseNote(tag, version, ordered, contributions);
@@ -172,6 +203,7 @@ public partial class MainWindow
     private static bool IsNamesHeading(string key) =>
         key.Equals("Contributors", StringComparison.OrdinalIgnoreCase) || key.Equals("Contributor", StringComparison.OrdinalIgnoreCase);
 
+    // The tags, in the order they are listed. Colours are the Tag.* brushes of the theme.
     private static readonly (string Kind, string Words)[] ReleaseKinds =
     {
         ("New", "new|new features?|features?|added"), ("Security", "security"), ("Improved", "improved|improvements?|enhanced"),
@@ -188,6 +220,7 @@ public partial class MainWindow
         return at < 0 ? ReleaseKinds.Length : at;
     }
 
+    // "### 🏠 Home (Coming Soon)" -> "Home (Coming Soon)": emoji and symbols at the start are dropped.
     private static string CleanHeading(string heading)
     {
         var h = heading.Replace("**", "").Trim();
@@ -201,6 +234,7 @@ public partial class MainWindow
         ReleaseReaderContent.Children.Clear();
         if (CanUpdateTo(note)) ReleaseReaderContent.Children.Add(UpdateBanner());
 
+        // Header: the version, big, with its tags; then a one-line map of what the release touches.
         var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
         header.Children.Add(new TextBlock
         {
@@ -228,16 +262,19 @@ public partial class MainWindow
             Margin = new Thickness(0, 6, 0, 16)
         });
 
+        // The changes are their own panel, so a filter redraws them without moving the chips (or the keyboard focus).
         var body = new StackPanel();
-        Grid.SetIsSharedSizeScope(body, true);
+        Grid.SetIsSharedSizeScope(body, true);   // every area's tags get one width, so the texts line up in any language
         if (ReleaseFilters(note, body) is { } filters) ReleaseReaderContent.Children.Add(filters);
 
+        // A hairline closes the header; the body starts below it.
         ReleaseReaderContent.Children.Add(new Border { Height = 1, Background = ThemeBrushes.Get("Border.Divider"), Margin = new Thickness(0, 8, 0, 8) });
         FillReleaseBody(body, note, null);
         if (total == 0 && _latestReleaseUrl is { Length: > 0 } releasePage)
             body.Children.Add(ReleaseText($"[{Localizer.T("The change list is on the release page")}]({releasePage})", 14, "Text.Body"));
         ReleaseReaderContent.Children.Add(body);
 
+        // Contributions: one line each (what, and thanks to whom), apart from the changes.
         if (note.Contributions.Count > 0)
         {
             var foot = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
@@ -268,6 +305,7 @@ public partial class MainWindow
             ReleaseReaderContent.Children.Add(foot);
         }
 
+        // Step to the neighbouring releases without going back to the timeline.
         int index = _releaseNotes.IndexOf(note);
         var nav = new Grid { Margin = new Thickness(0, 28, 0, 0) };
         nav.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -282,6 +320,7 @@ public partial class MainWindow
         ReleaseReaderContent.Children.Add(nav);
     }
 
+    /// <summary>One chip per tag in the release, with its count: a click shows only those changes. Null when there is nothing to tell apart.</summary>
     private FrameworkElement? ReleaseFilters(ReleaseNote note, StackPanel body)
     {
         var all = note.Groups.SelectMany(g => g.Changes).ToList();
@@ -312,6 +351,8 @@ public partial class MainWindow
         return row;
     }
 
+    // One block per area. The area sits in a fixed left column; beside it each change has its tag in a column of one
+    // width (a small bullet when it has none).
     private void FillReleaseBody(StackPanel body, ReleaseNote note, string? filter)
     {
         body.Children.Clear();
@@ -385,6 +426,7 @@ public partial class MainWindow
         }
     }
 
+    // The tag of one change: a dot and the word in the tag's colour, no box, on the first line of the text.
     private FrameworkElement ReleaseKindMark(string kind)
     {
         var colour = ThemeBrushes.Get($"Tag.{kind}.Text");
@@ -443,6 +485,8 @@ public partial class MainWindow
         return button;
     }
 
+    // Group heading between version lines, styled like the sidebar's category labels so it never reads as a
+    // clickable version: small grey caption, a hairline running out to the right, and only a faint tick on the thread.
     private static ListBoxItem TimelineHeader(string line, int releases, bool first)
     {
         var tick = new FrameworkElementFactory(typeof(Border));
@@ -486,7 +530,7 @@ public partial class MainWindow
 
     private Border ReleaseTag(string text, string kind, double left = 8) => new()
     {
-        Background = kind == "Accent" ? (Brush)new BrushConverter().ConvertFromString("#2626BBFF")! : ThemeBrushes.Get("Surface.Elevated"),
+        Background = ThemeBrushes.Get(kind == "Accent" ? "Badge.InfoSurface" : "Surface.Elevated"),
         CornerRadius = new CornerRadius(5),
         Padding = new Thickness(6, 1, 6, 2),
         Margin = new Thickness(left, 0, 0, 0),
@@ -500,6 +544,7 @@ public partial class MainWindow
         }
     };
 
+    // One line of note text with its markdown turned into real inlines.
     private TextBlock ReleaseText(string text, double size, string brush)
     {
         var tb = new TextBlock

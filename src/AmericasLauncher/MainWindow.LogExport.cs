@@ -16,6 +16,7 @@ public partial class MainWindow
     private void ExportLog_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: AnsiLogBox log }) return;
+        // Snapshot the displayed text without changing the current selection, scroll position or timer.
         var snapshot = new TextRange(log.Document.ContentStart, log.Document.ContentEnd).Text;
         var text = LogExport.Preview(snapshot, _config.GameFolder, Paths.Root,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));

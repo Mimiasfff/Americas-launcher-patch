@@ -4,6 +4,7 @@ using System.Windows.Input;
 
 namespace AmericasLauncher;
 
+/// <summary>The default mouse and keyboard keys of the Darner game, in the launcher's colours.</summary>
 public partial class KeybindsWindow : Window
 {
     public sealed record KeybindRow(string Action, string[] Keys);
@@ -11,7 +12,8 @@ public partial class KeybindsWindow : Window
     public KeybindsWindow(string settingsFolder)
     {
         InitializeComponent();
-        Loaded += (_, _) => AmericasLauncher.Services.Localizer.Apply(this);
+        Services.ThemeService.ApplyWindowTheme(this);
+        Loaded += (_, _) => AmericasLauncher.Services.Localizer.Apply(this);   // the launcher language
         KeyRows.ItemsSource = new KeybindRow[]
         {
             new("Sensitivity", new[] { "0.135" }),

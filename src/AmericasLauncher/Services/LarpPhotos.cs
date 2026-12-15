@@ -4,6 +4,7 @@ using System.Windows.Media.Imaging;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>Read only known phone photo slots. Never rename the extensionless game files.</summary>
 internal static class LarpPhotos
 {
     private const int MaxBytes = 4 * 1024 * 1024;
@@ -50,6 +51,8 @@ internal static class LarpPhotos
         var bytes = new byte[(int)file.Length];
         file.ReadExactly(bytes);
 
+        // A slot can have a game header and padding. Ask the JPEG decoder to validate
+        // the image, and copy only the decoded pixels out of the game file.
         ReadOnlySpan<byte> start = [0xff, 0xd8, 0xff];
         ReadOnlySpan<byte> end = [0xff, 0xd9];
         var last = bytes.AsSpan().LastIndexOf(end);
@@ -76,6 +79,7 @@ internal static class LarpPhotos
             catch (Exception ex) when (ex is FileFormatException or NotSupportedException or ArgumentException
                 or InvalidOperationException or System.Runtime.InteropServices.COMException)
             {
+                // A marker in the header can precede the actual picture.
             }
         }
         throw new InvalidDataException();

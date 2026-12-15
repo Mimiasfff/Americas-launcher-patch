@@ -7,6 +7,20 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+// Start a runner from a shortcut (issue #600), for example a non-Steam game in Steam for Remote Play:
+//
+//   AmericasLauncher.exe --play cnf-community --console x --exit-on-close
+//
+//   --play <runner>    cnf-original, cnf-community (larpcity), cnf-amd (larp-amd), cnf-gimzzy (gimzzy), quickplay (the
+//                      runner set up in Home's Quick Play), or the id of a runner on the Launch list: vodka, sandbar,
+//                      victory-bogdy, custom, custom2, custom3, nvidia (darner), foxhound, revictory.
+//   --console s|x      Choose Series S or Series X for this start on supported runners.
+//   --window mode      Use borderless or windowed mode on supported runners.
+//   --exit-on-close    Close the launcher when the game has exited, so Steam sees the session end (CNF and the
+//                      runners on the Launch list; Darner, FoxHound and ReVIctory are started and the launcher stays).
+//
+// It does what the Play button does (S/X in menu_style.ini, HDR, monitor placement, Before you launch ...), so a
+// shortcut keeps working after Move CNF folder.
 public partial class MainWindow
 {
     private string? _argPlay;
@@ -15,8 +29,10 @@ public partial class MainWindow
     private bool _argExitOnClose;
     private bool _argGameStarted;
 
+    /// <summary>Reads --play, --console and --exit-on-close. Unknown arguments (the updater's own) are left alone.</summary>
     private void ReadCommandLine()
     {
+        string? modId = null;
         var args = Environment.GetCommandLineArgs();
         for (var i = 1; i < args.Length; i++)
         {
@@ -29,6 +45,7 @@ public partial class MainWindow
                 "s" or "series-s" or "seriess" => "s",
                 _ => null
             };
+            else if (arg == "--mods") modId = Next();
             else if (arg is "--window" or "-window" or "/window") _argWindow = Next()?.ToLowerInvariant() switch
             {
                 "borderless" or "borderless-windowed" => "borderless",
@@ -39,8 +56,15 @@ public partial class MainWindow
         }
         if (_argPlay != null)
             Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, PlayFromCommandLine);
+        else if (modId is { Length: > 0 and <= 100 })
+            Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+            {
+                ModsNavButton.IsChecked = true;
+                BrowseMods(BrowsePortwatchButton, new RoutedEventArgs(), false, modId);
+            });
     }
 
+    /// <summary>A start from a shortcut: the self-update waits for the next normal start, so the game starts now.</summary>
     private bool StartedToPlay => _argPlay != null;
 
     private static CnfRunner? CommandLineCnf(string id) => id switch
@@ -73,7 +97,7 @@ public partial class MainWindow
             if (cnf == CnfRunner.Gimzzy || _argConsole == null) CnfPlay_Click(this, new RoutedEventArgs());
             else if (_argConsole == "x") CnfPlayX_Click(this, new RoutedEventArgs());
             else CnfPlayS_Click(this, new RoutedEventArgs());
-            if (!_cnfRunning) _argGameStarted = false;
+            if (!_cnfRunning) _argGameStarted = false;   // Play did not start (busy, a missing .cmd ...): stay open
             return;
         }
 
@@ -89,7 +113,7 @@ public partial class MainWindow
 
         if (profile.IsPageRunner)
         {
-            PageRunnerPrimary(profile);
+            PageRunnerPrimary(profile);   // Darner, FoxHound and ReVIctory start from their own page
             return;
         }
         if (!ShowLaunchRunner(profile))
@@ -99,9 +123,10 @@ public partial class MainWindow
         }
         _argGameStarted = true;
         await LaunchSelectedAsync();
-        if (_launchCts == null) _argGameStarted = false;
+        if (_launchCts == null) _argGameStarted = false;   // Launch did not start (Cancel in Before you launch ...): stay open
     }
 
+    /// <summary>The console for this start: --console wins over the saved choice, without changing it.</summary>
     private string? CommandLineConsoleFor(RunnerProfile profile) =>
         _argGameStarted && _argConsole != null && profile.SupportsConsole ? _argConsole : null;
 
@@ -157,6 +182,7 @@ public partial class MainWindow
         LocBox.Show(message, "Americas Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
+    /// <summary>With --exit-on-close, the launcher closes once the game it started from the shortcut has exited.</summary>
     private void CommandLineGameEnded()
     {
         if (!_argGameStarted) return;

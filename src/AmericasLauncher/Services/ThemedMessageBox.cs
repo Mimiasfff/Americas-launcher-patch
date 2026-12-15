@@ -7,6 +7,10 @@ using System.Windows.Media.Effects;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// The launcher's own message box: the same buttons and results as MessageBox.Show, drawn in the launcher's dark theme
+/// (a rounded card, a tinted icon for the kind of message, the main button in blue). Text arrives already translated.
+/// </summary>
 internal static class ThemedMessageBox
 {
     public static MessageBoxResult Show(Window? owner, string text, string caption, MessageBoxButton buttons, MessageBoxImage icon)
@@ -14,6 +18,7 @@ internal static class ThemedMessageBox
         owner ??= Application.Current?.MainWindow;
         if (owner?.IsVisible != true) owner = null;
 
+        // Closing a confirmation (Esc, Alt+F4) must never count as approval.
         var result = buttons switch
         {
             MessageBoxButton.OK => MessageBoxResult.OK,
@@ -94,6 +99,7 @@ internal static class ThemedMessageBox
             button.Click += (_, _) => { result = value; dialog.Close(); };
             bar.Children.Add(button);
         }
+        // The secondary choice first, the main one last (on the right).
         switch (buttons)
         {
             case MessageBoxButton.OK:
@@ -119,7 +125,7 @@ internal static class ThemedMessageBox
         stack.Children.Add(bar);
         var card = new Border
         {
-            Margin = new Thickness(24),
+            Margin = new Thickness(24),   // room for the shadow
             MinWidth = 380, MaxWidth = 560,
             Padding = new Thickness(24, 22, 24, 20),
             CornerRadius = new CornerRadius(14),
@@ -131,6 +137,7 @@ internal static class ThemedMessageBox
         };
         card.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) dialog.DragMove(); };
         dialog.Content = card;
+        ThemeService.ApplyWindowTheme(dialog);
         dialog.ShowDialog();
         return result;
     }

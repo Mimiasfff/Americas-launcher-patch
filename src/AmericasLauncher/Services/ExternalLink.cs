@@ -3,6 +3,7 @@ using System.Windows;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>A web page opens outside the launcher, so the player sees the address and agrees first.</summary>
 internal static class ExternalLink
 {
     public static void Open(string url)

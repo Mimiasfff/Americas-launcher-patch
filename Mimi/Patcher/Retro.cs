@@ -122,7 +122,7 @@ sealed partial class Patcher
         Border(g,-1,94,W+2,28,"D776A3");
         using var nav = Face(13,true);
         using var dark = new SolidBrush(berry);
-        g.DrawString("F1  source   |   v3.2.1",nav,dark,491,99);
+        g.DrawString($"F1  ·  v{Patch.Release}",nav,dark,534,99);
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         if (page == 0)
         {
@@ -139,7 +139,12 @@ sealed partial class Patcher
             Picture(g,kitty,21,168,96);
             Picture(g,angel,31,398,79);
         }
-        else Group(g,136,392,false,"Activity log");
+        else if (page == LogPage) Group(g,136,392,false,"Activity log");
+        else
+        {
+            Group(g,136,212,false,page == MimiPage ? "Mimi's Mods" : "Portwatch VI  ·  Mods");
+            Group(g,360,168,true,"Mod details");
+        }
         g.FillRectangle(Brushes.White,18,540,604,43);
         Border(g,18,540,604,43,"85BCDA");
         Heart(g,30,555,2);

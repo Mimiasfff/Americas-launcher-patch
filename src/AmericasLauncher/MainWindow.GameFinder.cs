@@ -6,12 +6,15 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+// Finds the game so nobody has to know which .exe to pick: by itself on the first start, and from
+// Settings > Find my game. The player can always choose another folder or exe afterwards.
 public partial class MainWindow
 {
     private bool _findingGame;
 
+    /// <summary>First start: looks only while nothing has been chosen yet, and says nothing when it finds nothing.</summary>
     private Task FindGameOnFirstStartAsync() =>
-        _config.GameSearchDone || StartedToPlay || !NoGameChosen ? Task.CompletedTask : FindGameAsync(askedByPlayer: false);
+        _config.GameSearchDone || StartedToPlay || !NoGameChosen || WelcomePending ? Task.CompletedTask : FindGameAsync(askedByPlayer: false);
 
     private bool NoGameChosen => string.IsNullOrWhiteSpace(_config.GameFolder) && string.IsNullOrWhiteSpace(_config.GameExe);
 
@@ -29,6 +32,7 @@ public partial class MainWindow
         try
         {
             var found = await Task.Run(() => GameFinder.Search(InstallFinder.DefaultRoots(), closing.Token), closing.Token);
+            // The player may have chosen the files while the search ran.
             if (!askedByPlayer && !NoGameChosen) return;
             if (found.Count == 0)
             {
@@ -56,6 +60,7 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Several copies: which one to play. Null when cancelled.</summary>
     private string? ChooseGameCopy(IReadOnlyList<string> found)
     {
         var win = NewDialog(Localizer.T("Which copy of the game?"), 620, 420);

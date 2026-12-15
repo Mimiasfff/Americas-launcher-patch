@@ -11,6 +11,9 @@ using Windows.Win32.System.Power;
 
 namespace AmericasLauncher;
 
+// Play time (issue #740): how long each runner has run, counted from Play until the game has exited. The time is saved
+// every minute while a runner runs, so a crash or a closed launcher loses at most a minute. A gap longer than two
+// minutes between two counts (the PC slept) is counted as two minutes, so sleep never adds hours.
 public partial class MainWindow
 {
     private readonly Dictionary<string, PlayRun> _playRuns = new(StringComparer.OrdinalIgnoreCase);
@@ -18,17 +21,25 @@ public partial class MainWindow
     private EXECUTION_STATE _beforePlay;
     private static readonly TimeSpan PlayTick = TimeSpan.FromMinutes(1);
 
+    /// <summary>The key a CNF version's play time is saved under.</summary>
     private static string PlayKey(CnfRunner runner) => "cnf:" + runner.ToString().ToLowerInvariant();
 
+    /// <summary>Starts counting for a runner. <paramref name="name"/> is shown on Home.</summary>
     private void PlayTimeStart(string key, string name)
     {
+        // Windows does not always count gamepad input as activity. This request belongs to the
+        // dispatcher thread and lasts only while it is tracking a game. Leave the power plan alone.
         if (_playRuns.Count == 0)
+        {
+            DiscordRpcService.GameStarted();
             _beforePlay = PInvoke.SetThreadExecutionState(EXECUTION_STATE.ES_CONTINUOUS |
                 EXECUTION_STATE.ES_DISPLAY_REQUIRED | EXECUTION_STATE.ES_SYSTEM_REQUIRED);
+        }
         var now = Stopwatch.GetTimestamp();
         _playRuns.TryAdd(key, new PlayRun(name, now));
         PlayTimeCount(key, now);
         UpdatePlayTimeViews();
+        SessionStarted(key);
         if (_playTimer == null)
         {
             _playTimer = new DispatcherTimer { Interval = PlayTick };
@@ -37,27 +48,33 @@ public partial class MainWindow
         _playTimer.Start();
     }
 
+    /// <summary>Stops counting and saves. Returns a line for the log, or null when nothing was being counted.</summary>
     private string? PlayTimeStop(string key)
     {
         if (!_playRuns.TryGetValue(key, out var run)) return null;
         var now = Stopwatch.GetTimestamp();
         PlayTimeCount(key, now);
         _playRuns.Remove(key);
+        _gameEnded[key] = Stopwatch.GetTimestamp();
+        EndSharedPlay(key);
         if (_playRuns.Count == 0) StopPlayTracking();
         SavePlayTime();
-        SaveBackupAfterGame();
+        SessionEnded(key);
+        SaveBackupAfterGame();   // the game's last save is backed up a few seconds later (MainWindow.SaveBackup.cs)
         var total = _config.PlayTime.TryGetValue(key, out var entry) ? entry.Seconds : 0;
         return $"Played {FormatPlayTime(run.Seconds)} this time, {FormatPlayTime(total)} in all.";
     }
 
     private void StopPlayTracking()
     {
+        DiscordRpcService.GameEnded();
         _playTimer?.Stop();
         if (_beforePlay == 0) return;
         PInvoke.SetThreadExecutionState(_beforePlay | EXECUTION_STATE.ES_CONTINUOUS);
         _beforePlay = 0;
     }
 
+    /// <summary>Adds the time since the last count to the runner's total (a long gap counts as two minutes).</summary>
     private void PlayTimeCount(string key, long now)
     {
         if (!_playRuns.TryGetValue(key, out var run)) return;
@@ -68,6 +85,7 @@ public partial class MainWindow
         entry.LastPlayed = DateTime.Now;
     }
 
+    /// <summary>Every minute while a runner runs, and when the launcher closes: the time so far is saved.</summary>
     private void PlayTimeCheckpoint()
     {
         if (_playRuns.Count == 0) return;
@@ -78,10 +96,11 @@ public partial class MainWindow
 
     private void SavePlayTime()
     {
-        try { _configService.Save(_config); } catch {   }
+        try { _configService.Save(_config); } catch { /* the next checkpoint tries again */ }
         UpdatePlayTimeViews();
     }
 
+    /// <summary>"3 h 25 min", "25 min" or "less than a minute", in the current language.</summary>
     private static string FormatPlayTime(long seconds)
     {
         var minutes = seconds / 60;
@@ -97,6 +116,7 @@ public partial class MainWindow
         return text;
     }
 
+    /// <summary>The play time line on the Launch page (selected runner) and the Play time card on Home.</summary>
     private void UpdatePlayTimeViews()
     {
         if (PlayTimeText != null)

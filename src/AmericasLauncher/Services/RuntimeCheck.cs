@@ -9,8 +9,14 @@ using System.Threading.Tasks;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// Runtime files of a runner (Data\runtimes.json, built into the exe): each file's path inside the runner's
+/// folder and the SHA-256 of the exact version the runner needs. A file counts as downloaded only when it exists
+/// and its SHA-256 matches; a different version with the same name does not count.
+/// </summary>
 public static class RuntimeCheck
 {
+    /// <summary>One file. Component is the runtime it belongs to (DLSS, Streamline, FSR, XeSS, ...), also the Vodka download key.</summary>
     public sealed record RuntimeFile(string Component, string Path, string Sha256);
     public sealed record RuntimeSet(string Runner, List<RuntimeFile> Files);
     public sealed record ComponentResult(string Name, int Ok, int Total);
@@ -22,6 +28,7 @@ public static class RuntimeCheck
 
     private static readonly ConcurrentDictionary<string, (long Length, long Ticks, bool Ok)> _cache = new();
 
+    /// <summary>The manifest from the exe; empty when it cannot be read.</summary>
     public static Dictionary<string, RuntimeSet> Manifest()
     {
         try
@@ -34,10 +41,14 @@ public static class RuntimeCheck
         catch (Exception e) when (e is IOException or JsonException or NotSupportedException) { return new(); }
     }
 
+    /// <summary>Checks every file of the set under root, grouped by component. A file counts only when its SHA-256 matches.</summary>
     public static async Task<RuntimeResult> VerifyAsync(RuntimeSet set, string root)
     {
         var results = new List<ComponentResult>();
-        foreach (var group in set.Files.GroupBy(f => f.Component))
+        // DLSS 5 Neural Rendering has two builds in the manifest; only the one this PC uses counts.
+        foreach (var group in set.Files
+                     .Where(f => f.Component != DlssNeuralRendering.Key || DlssNeuralRendering.Applies(f.Path))
+                     .GroupBy(f => f.Component))
         {
             int ok = 0;
             foreach (var file in group)

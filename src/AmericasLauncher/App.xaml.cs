@@ -11,6 +11,9 @@ public partial class App : Application
         DispatcherUnhandledException += (_, e) =>
         {
             e.Handled = true;
+            // An error in a button's code (a file in use, a full disk) must not close the launcher while a game or a
+            // download is running: it is logged and shown, and the launcher stays open. It still closes when the
+            // window never came up, or when errors keep coming, since then nothing useful is left to keep open.
             var now = DateTime.UtcNow;
             _recentErrors.RemoveAll(t => now - t > TimeSpan.FromSeconds(30));
             _recentErrors.Add(now);
@@ -23,6 +26,7 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Started by the self-updater: wait for the old version to exit, then delete the files it left behind.
         Services.LauncherUpdateService.FinishUpdate(e.Args);
         if (Services.Paths.IsPortable)
         {
@@ -40,6 +44,9 @@ public partial class App : Application
                 return;
             }
         }
+        // Apply saved colour theme before the main window is created so there is no dark-to-light flash.
+        Services.ThemeService.Apply(new Services.ConfigService().Load().Theme);
+        Exit += (_, _) => Services.ThemeService.Shutdown();
         base.OnStartup(e);
     }
 
@@ -54,7 +61,7 @@ public partial class App : Application
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir, "crash.log"), DateTime.Now + Environment.NewLine + text);
         }
-        catch {   }
+        catch { /* logging must never crash the app */ }
 
         if (closing)
             Services.LocBox.Show(text, "Americas Launcher crashed", MessageBoxButton.OK, MessageBoxImage.Error);

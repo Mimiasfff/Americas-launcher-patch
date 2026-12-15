@@ -3,12 +3,19 @@ using System.IO;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>What went wrong with a game run, in words for the player, and what to do about it.</summary>
 public sealed record RunProblem(string Title, string Fix);
 
+/// <summary>
+/// Reads one run's output and exit code and names the known problem, if there is one. The causes and fixes are the
+/// ones the runners document (LarpCity's troubleshooting guide, the Larp-AMD, SandBar and Vodka READMEs and issues).
+/// An unknown failure gives nothing: a wrong guess would send the player the wrong way.
+/// </summary>
 public sealed class RunDiagnosis(string? gameExe)
 {
     private enum Sign { None, UnknownGameExe, DeviceLost, NoHostCopy, MissingShaders, UnsupportedGpu, PageFile, AgilitySdk }
 
+    // A line of a runner's output that names the cause. The first one seen is kept: later errors usually follow from it.
     private static readonly (string Text, Sign Sign)[] Signs =
     {
         ("no table of the pieces' functions", Sign.UnknownGameExe),
@@ -21,6 +28,7 @@ public sealed class RunDiagnosis(string? gameExe)
         ("SM 0x65", Sign.AgilitySdk),
         ("0x887A0005", Sign.DeviceLost),
         ("0x887A0006", Sign.DeviceLost),
+        ("0x887A0007", Sign.DeviceLost),
         ("DXGI_ERROR_DEVICE", Sign.DeviceLost),
     };
 
@@ -39,6 +47,7 @@ public sealed class RunDiagnosis(string? gameExe)
             }
     }
 
+    /// <summary>The problem of a run that ended with <paramref name="exitCode"/>; null for a normal exit or an unknown one.</summary>
     public RunProblem? Finish(int exitCode)
     {
         if (exitCode == 0) return null;
@@ -75,7 +84,7 @@ public sealed class RunDiagnosis(string? gameExe)
 
     private RunProblem? FromExitCode(uint code) => code switch
     {
-        0x887A0005 or 0x887A0006 => DeviceLost(),
+        0x887A0005 or 0x887A0006 or 0x887A0007 => DeviceLost(),
         0x80000003 => Assertion(),
         0xC0000005 when _amdDriver => new("The AMD graphics driver crashed",
             "Update the AMD driver and the runner, then delete the runner's shader cache (Settings, Storage) and " +
@@ -99,6 +108,7 @@ public sealed class RunDiagnosis(string? gameExe)
 
     private RunProblem Assertion()
     {
+        // LarpCity's guide: a dump without this file stops with an assertion after the title screen.
         var dir = Path.GetDirectoryName(gameExe ?? "");
         var texture = string.IsNullOrEmpty(dir) ? "" : Path.Combine(dir, "data", "ttdb", "graphics", "ttdb_graphics.ttpf");
         if (texture.Length > 0 && Directory.Exists(Path.Combine(dir!, "data")) && !File.Exists(texture))

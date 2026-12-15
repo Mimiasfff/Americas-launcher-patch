@@ -7,6 +7,9 @@ using System.Windows.Controls;
 
 namespace AmericasLauncher;
 
+// FoxHound (git.gtahub.st/github/readmet3xt-lab--foxhound): a standalone program. The launcher only downloads, unpacks and starts
+// it; its settings stay in its own window and its own files (%LOCALAPPDATA%\foxhound, %LOCALAPPDATA%\victory).
+// It has no page of its own: its card is on the Launch page, and its buttons are that page's (MainWindow.RunnerList.cs).
 public partial class MainWindow
 {
     private const string FoxHoundSite = "https://git.gtahub.st";
@@ -15,29 +18,34 @@ public partial class MainWindow
     private const string FoxHoundZipName = "foxhound-windows-x64.zip";
 
     private bool _foxBusy;
-    private string _foxProgress = "";
-    private string? _foxNote;
+    private string _foxProgress = "";   // what it is doing while busy ("Downloading FoxHound...")
+    private string? _foxNote;   // the last result or problem, shown instead of the default status line
 
+    /// <summary>The folder the user picked for FoxHound (location bar). Empty means the default folder.</summary>
     internal static string FoxHoundFolderOverride = "";
 
     private static string FoxHoundRoot => string.IsNullOrWhiteSpace(FoxHoundFolderOverride) ? Path.Combine(Paths.Root, "foxhound") : FoxHoundFolderOverride;
     private static string FoxHoundExe => Path.Combine(FoxHoundRoot, "Foxhound.exe");
     private static bool FoxHoundInstalled => File.Exists(FoxHoundExe);
 
+    /// <summary>The line under its name on Launch: what it is doing, else the last result, else where it is installed.</summary>
     private string FoxHoundStatus =>
         _foxBusy ? _foxProgress
         : _foxNote ?? (FoxHoundInstalled
-            ? $"Installed in {FoxHoundRoot}" + (string.IsNullOrEmpty(_config.FoxHoundTag) ? "" : $" (release {_config.FoxHoundTag})")
+            ? (string.IsNullOrEmpty(_config.FoxHoundTag) ? "Installed" : $"Installed: release {_config.FoxHoundTag}")
             : "Not installed yet. Click Install.");
 
+    /// <summary>Its card and panel on the Launch page follow its state (installed, busy, the status line).</summary>
     private void UpdateFoxHoundState() => SyncPageRunnerStates();
 
+    /// <summary>Shows what a running download or check is doing.</summary>
     private void SetFoxHoundProgress(string text)
     {
         _foxProgress = text;
         UpdateFoxHoundState();
     }
 
+    /// <summary>The newest release's tag and the download address of the Windows zip (empty when the release has none).</summary>
     private static async Task<(string Tag, string Url)> GetLatestFoxHoundAsync()
     {
         using var resp = await ApiHttp.GetAsync($"{FoxHoundSite}/api/v1/repos/{FoxHoundRepo}/releases/latest");
@@ -53,6 +61,7 @@ public partial class MainWindow
         return (tag, url);
     }
 
+    /// <summary>Every release that has the Windows zip, newest first. Prereleases (experimental) are included.</summary>
     private static async Task<List<(string Tag, string Url, bool Prerelease)>> FoxHoundReleasesAsync()
     {
         var list = new List<(string Tag, string Url, bool Prerelease)>();
@@ -75,12 +84,14 @@ public partial class MainWindow
         return list;
     }
 
+    /// <summary>Install last: the newest stable release only (GitHub's "latest" never returns a prerelease).</summary>
     private async void FoxHoundInstallLast_Click(object sender, RoutedEventArgs e)
     {
         FoxHoundInstallMenu.IsOpen = false;
         await FoxHoundInstallAsync(null, null);
     }
 
+    /// <summary>Install old: lists every release, experimental ones included, and installs the one picked.</summary>
     private async void FoxHoundInstallOld_Click(object sender, RoutedEventArgs e)
     {
         FoxHoundInstallMenu.IsOpen = false;
@@ -135,6 +146,7 @@ public partial class MainWindow
         win.ShowDialog();
     }
 
+    /// <summary>Downloads the zip of the given release (or, without one, the newest stable release) and unpacks it.</summary>
     private async Task FoxHoundInstallAsync(string? pickedTag, string? pickedUrl)
     {
         if (_foxBusy) return;
@@ -168,7 +180,7 @@ public partial class MainWindow
         }
         finally
         {
-            try { File.Delete(part); } catch {   }
+            try { File.Delete(part); } catch { /* temp file */ }
             _foxBusy = false;
             UpdateFoxHoundState();
         }
@@ -217,11 +229,14 @@ public partial class MainWindow
         AmericasLauncher.Services.ExternalLink.Open(FoxHoundPage);
 }
 
+// ---- FoxHound settings: %LOCALAPPDATA%\foxhound\launcher.ini (the file its own window writes) ----
+// Opened from Settings on Launch, in a pop-up (FoxHoundSettings_Click).
 public partial class MainWindow
 {
     private static string FoxIniPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "foxhound", "launcher.ini");
 
+    // Values in this file are paths with doubled backslashes (C:\\Game6\\...).
     private static readonly string[] FoxPathKeys = { "game_exe", "streamline_dir" };
 
     private static string? FoxGet(IReadOnlyList<string> lines, string key)
@@ -231,7 +246,7 @@ public partial class MainWindow
         {
             var eq = line.IndexOf('=');
             if (eq <= 0 || line[..eq].Trim() != key) continue;
-            value = line[(eq + 1)..];
+            value = line[(eq + 1)..];   // the last line of a key wins
         }
         if (value == null) return null;
         return FoxPathKeys.Contains(key) ? value.Replace("\\\\", "\\") : value;
@@ -258,6 +273,7 @@ public partial class MainWindow
             box.Items.Add(new ComboBoxItem { Tag = tag, Content = label });
     }
 
+    /// <summary>Shows the values of launcher.ini (defaults for the keys it does not have yet).</summary>
     private void LoadFoxSettings()
     {
         if (FoxResBox == null) return;

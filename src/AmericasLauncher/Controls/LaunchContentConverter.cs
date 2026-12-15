@@ -5,6 +5,11 @@ using System.Windows.Data;
 
 namespace AmericasLauncher.Controls;
 
+/// <summary>
+/// The Launch button's Content is a string set from code ("▶  Launch Game", "■  Stop Game", "Install") that the
+/// Localizer translates as a whole. This splits it for display: parameter "icon" gives the Font.Icon glyph that
+/// replaces the leading text glyph (empty when there is none), "text" gives the label without it.
+/// </summary>
 public sealed class LaunchContentConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)

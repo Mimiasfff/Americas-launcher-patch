@@ -10,14 +10,14 @@ static partial class Patch
     public const string Exe = "AmericasLauncher", Release = "Linux 0.1.7", Kind = "AmericasLauncher file";
     static readonly byte[][] Earlier = [Convert.FromHexString("8B7ED77CD731A664AFB1038C099D404ABA96573BF687A4E312EC4186CAB6A58B")];
 #else
-    public const string Exe = "AmericasLauncher.exe", Release = "3.2.1", Kind = "EXE";
+    public const string Exe = "AmericasLauncher.exe", Release = "3.4.4", Kind = "EXE";
     static readonly byte[][] Earlier = [Convert.FromHexString("93A201BD329BF13B575E79F2DDBFA1E1CA91284371E3776913F873FB2D18E79F"),
         Convert.FromHexString("B9E7AEBE29AFE006B0ADE6D9EAD99906024F26B52A5AC23F18D791A8033E350E"),
         Convert.FromHexString("01F4D02DA7900C96FF7AEED35A0EADFDA98F8F758C2578B65014A04B334136F1"),
         Convert.FromHexString("81269AFEFF06A0E38C86C984BA09595940283D8540E179344CB332B93026A341")];
 #endif
     public static string Backup(string original) => original + ".mimi.bak";
-    static bool IsEarlier(byte[] hash) => Earlier.Any(hash.SequenceEqual);
+    static bool IsEarlier(byte[] hash) => Earlier.Any(hash.SequenceEqual) || Listed(History, hash);
 
     static readonly (string Name, string Label)[] Apps = [
         ("AmericasLauncher", "Americas Launcher"), ("game_scarlett_master", "GTA VI"),
@@ -98,6 +98,11 @@ static partial class Patch
         string backup = Backup(original);
         using var delta = Delta();
         byte[] stock = delta.ReadBytes(32), patched = delta.ReadBytes(32);
+        if (restore && IsOutdated(original) && File.Exists(backup))
+        {
+            byte[] previousStock = Hash(backup);
+            if (Listed(Stocks, previousStock)) stock = previousStock;
+        }
         byte[] next = restore ? stock : patched;
         string input = restore ? backup : copy;
         if (!File.Exists(original) || (File.GetAttributes(original) & FileAttributes.ReparsePoint) != 0)

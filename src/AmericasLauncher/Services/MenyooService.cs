@@ -7,6 +7,11 @@ using System.Text.RegularExpressions;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// Menyoo DX12 (joeplenty/menyoo-dx12). The newest release's Windows x64 zip is downloaded and extracted; the
+/// Install-Menyoo.cmd in it does the install (and Update, Delete and Allow Co-Op run the cmd files it leaves behind).
+/// The version in the file name changes each release, so the zip is found by its pattern, not by a fixed name.
+/// </summary>
 public static class MenyooService
 {
     public const string RepoUrl = "https://github.com/joeplenty/menyoo-dx12";
@@ -19,17 +24,21 @@ public static class MenyooService
 
     private static HttpClient CreateClient()
     {
+        // The handler answers from GitHub's release pages when the API's request limit is used up.
         var client = new HttpClient(new GitHubRateLimitHandler()) { Timeout = TimeSpan.FromMinutes(10) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("AmericasLauncher");
         return client;
     }
 
+    /// <summary>Where the downloaded packages are kept, one folder per release tag.</summary>
     public static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AmericasLauncher", "menyoo");
 
+    /// <summary>The launcher's log folder; each Menyoo run writes a transcript here.</summary>
     public static string LogDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AmericasLauncher", "logs");
 
     public sealed record Release(string Tag, string ZipUrl);
 
+    /// <summary>The newest (non-draft, non-prerelease) release and its Windows x64 zip.</summary>
     public static async Task<Release> FetchLatestAsync(CancellationToken ct = default)
     {
         using var resp = await Http.GetAsync(LatestApi, ct);
@@ -47,6 +56,10 @@ public static class MenyooService
         throw new InvalidOperationException("The newest Menyoo DX12 release has no Windows x64 zip.");
     }
 
+    /// <summary>
+    /// Makes sure the release is downloaded and extracted, and returns the folder that holds Install-Menyoo.cmd
+    /// (the package root: the cmd starts scripts\install.ps1 next to it).
+    /// </summary>
     public static async Task<string> PrepareAsync(Release release, CancellationToken ct = default)
     {
         var dir = Path.Combine(Root, Regex.Replace(release.Tag, @"[^\w.\-]", "_"));

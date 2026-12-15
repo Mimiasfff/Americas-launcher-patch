@@ -9,25 +9,34 @@ using System.Xml.Linq;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// Reads a repository's releases from github.com itself instead of api.github.com. The API allows a network without
+/// a token 60 requests an hour, shared by everything in the launcher that asks it; the pages are not counted
+/// against that. Used when the API refuses, and gives the same JSON shape the API does, with what the pages can tell:
+/// the tag, the title, the files with their download address and SHA-256, and whether it is a pre-release.
+/// </summary>
 public static class GitHubReleasePages
 {
+    /// <summary>Sends one request. Redirects may be followed by the sender or left to this class: both are read.</summary>
     public delegate Task<HttpResponseMessage> Sender(HttpRequestMessage request, CancellationToken ct);
 
     public sealed record FeedEntry(string Tag, string Title, string Updated);
 
     public sealed record Asset(string Name, string Url, string? Digest, long? Size = null);
 
+    /// <summary>A releases request of the API: the newest release, or the first page of the list.</summary>
     public sealed record ApiRequest(string Repo, bool Latest, int PerPage);
 
     private static readonly Regex ApiPath = new(
         @"^/repos/(?<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/releases(?<latest>/latest)?/?$", RegexOptions.CultureInvariant);
 
+    /// <summary>The releases request behind an api.github.com address, or null for anything else (a later page included).</summary>
     public static ApiRequest? ParseApiRequest(Uri? url)
     {
         if (url is not { IsAbsoluteUri: true } || !string.Equals(url.Host, "api.github.com", StringComparison.OrdinalIgnoreCase)) return null;
         var m = ApiPath.Match(url.AbsolutePath);
         if (!m.Success) return null;
-        var perPage = 30;
+        var perPage = 30;   // the API's own default
         foreach (var pair in url.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
             var i = pair.IndexOf('=');
@@ -38,6 +47,7 @@ public static class GitHubReleasePages
         return new ApiRequest(m.Groups["repo"].Value, m.Groups["latest"].Success, perPage);
     }
 
+    /// <summary>"v1.2.0" from https://github.com/owner/repo/releases/tag/v1.2.0, or null for any other address.</summary>
     public static string? TagFromReleaseUrl(Uri? url)
     {
         const string marker = "/releases/tag/";
@@ -49,10 +59,15 @@ public static class GitHubReleasePages
         return tag.Length == 0 ? null : tag;
     }
 
+    /// <summary>
+    /// The releases in GitHub's feed (releases.atom), newest first. The feed holds only the newest ones.
+    /// Throws <see cref="System.Xml.XmlException"/> when the text is not a feed.
+    /// </summary>
     public static IReadOnlyList<FeedEntry> FeedEntries(string atom)
     {
         var list = new List<FeedEntry>();
         var doc = XDocument.Parse(atom);
+        // An error page can be well-formed too: read as a feed it would be a repository without releases.
         if (doc.Root?.Name.LocalName != "feed") throw new System.Xml.XmlException("Not a release feed.");
         foreach (var entry in doc.Descendants().Where(e => e.Name.LocalName == "entry"))
         {
@@ -68,6 +83,10 @@ public static class GitHubReleasePages
     private static readonly Regex DownloadLink = new(@"href=""(?<href>/[^""]+/releases/download/[^""]+)""", RegexOptions.CultureInvariant);
     private static readonly Regex Sha256 = new(@"sha256:[0-9a-fA-F]{64}(?![0-9a-fA-F])", RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// The uploaded files in the asset list of a release page (github.com/owner/repo/releases/expanded_assets/tag).
+    /// The source archives GitHub adds are left out, as the API leaves them out.
+    /// </summary>
     public static IReadOnlyList<Asset> Assets(string html, string repo)
     {
         var prefix = $"/{repo}/releases/download/";
@@ -86,6 +105,10 @@ public static class GitHubReleasePages
         return list;
     }
 
+    /// <summary>
+    /// Which feed entries are pre-releases: every release newer than the one GitHub marks as Latest (all of them when
+    /// there is no Latest, or when it is too old for the feed). The pages do not say it for the releases before it.
+    /// </summary>
     public static bool IsPreRelease(IReadOnlyList<FeedEntry> entries, int index, string? latestTag)
     {
         var latestAt = -1;
@@ -143,6 +166,11 @@ public static class GitHubReleasePages
         return await resp.Content.ReadAsStringAsync(ct);
     }
 
+    /// <summary>
+    /// github.com/owner/repo/releases/latest redirects to the page of the release marked Latest, or to the release
+    /// list when there is none. Answered is false when neither was seen: a changed page, a repository that is gone,
+    /// or one that was renamed (its pages are under the new name, which only the API follows).
+    /// </summary>
     public static async Task<(bool Answered, string? Tag)> LatestTagAsync(Sender send, string repo, CancellationToken ct)
     {
         var url = new Uri($"https://github.com/{repo}/releases/latest");
@@ -169,6 +197,7 @@ public static class GitHubReleasePages
     private static async Task<IReadOnlyList<Asset>> AssetsAsync(Sender send, string repo, string tag, CancellationToken ct) =>
         Assets(await TextAsync(send, $"https://github.com/{repo}/releases/expanded_assets/{Uri.EscapeDataString(tag)}", ct), repo);
 
+    /// <summary>The size a download reports, or null when it does not say. Only GitHub's own download hosts are asked.</summary>
     private static async Task<long?> SizeAsync(Sender send, string downloadUrl, CancellationToken ct)
     {
         try
@@ -188,6 +217,11 @@ public static class GitHubReleasePages
         return null;
     }
 
+    /// <summary>
+    /// The API's answer for <paramref name="api"/>, built from the pages: one release object, or the list. Null when
+    /// the pages give no clear answer. NoRelease is true for "newest release" of a repository that has none (the
+    /// API's 404). Throws HttpRequestException or XmlException when a page cannot be read.
+    /// </summary>
     public static async Task<(string? Json, bool NoRelease)> ApiAnswerAsync(Sender send, ApiRequest api, CancellationToken ct)
     {
         var (answered, latest) = await LatestTagAsync(send, api.Repo, ct);
@@ -197,6 +231,7 @@ public static class GitHubReleasePages
         {
             if (latest == null) return (null, true);
             var assets = await AssetsAsync(send, api.Repo, latest, ct);
+            // A caller that checks a download against the release needs its exact size, which the page rounds.
             if (assets.Count <= 30)
                 assets = await Task.WhenAll(assets.Select(async a => a with { Size = await SizeAsync(send, a.Url, ct) }));
             return (Json(json => WriteRelease(json, api.Repo, latest, "", "", false, assets)), false);

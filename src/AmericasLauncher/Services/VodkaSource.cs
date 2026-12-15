@@ -5,36 +5,47 @@ using System.Text.RegularExpressions;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// Vodka's source channels. Stable is the commit of the release GitHub marks as Latest; Experimental is main.
+/// The channel and the commit that was built are kept in a small file next to the source (not tracked by git).
+/// </summary>
 public static class VodkaSource
 {
     public const string Stable = "stable";
     public const string Experimental = "experimental";
+    /// <summary>A release chosen by hand from the list, pre-releases included.</summary>
     public const string Version = "version";
 
     public sealed record ReleaseTag(string Tag, bool PreRelease);
 
     private const string StateFile = ".launcher-source";
 
+    /// <summary>GitHub API answers (also used by <see cref="GitHubReleases"/>).</summary>
     internal static readonly HttpClient Http = CreateClient();
 
     private static HttpClient CreateClient()
     {
+        // The handler turns a rate-limit answer of the GitHub API into an error that says so.
         var client = new HttpClient(new GitHubRateLimitHandler()) { Timeout = TimeSpan.FromSeconds(15) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("AmericasLauncher");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }
 
+    /// <summary>"owner/repo" from a GitHub URL, or null.</summary>
     public static string? RepoPath(string gitUrl)
     {
         var m = Regex.Match(gitUrl ?? "", @"github\.com[/:]([^/]+)/([^/\s]+?)(\.git)?/?$", RegexOptions.IgnoreCase);
         return m.Success ? $"{m.Groups[1].Value}/{m.Groups[2].Value}" : null;
     }
 
+    /// <summary>Tag of the release GitHub marks as Latest. Null when there is none. Throws on network errors.</summary>
     public static async Task<string?> LatestReleaseTagAsync(string gitUrl, CancellationToken ct = default)
     {
         var repo = RepoPath(gitUrl);
         if (repo == null) return null;
+        // Only the tag is needed, and the release page's own link gives it without spending one of the API's 60
+        // requests an hour. The API is asked when that link gives no clear answer, and reports what is wrong.
         try
         {
             var (answered, latest) = await GitHubReleasePages.LatestTagAsync(Http.SendAsync, repo, ct);
@@ -48,6 +59,7 @@ public static class VodkaSource
         return doc.RootElement.TryGetProperty("tag_name", out var tag) ? tag.GetString() : null;
     }
 
+    /// <summary>Every published release (pre-releases included), newest first. Drafts are left out.</summary>
     public static async Task<IReadOnlyList<ReleaseTag>> ReleaseTagsAsync(string gitUrl, CancellationToken ct = default)
     {
         var repo = RepoPath(gitUrl);
@@ -64,6 +76,23 @@ public static class VodkaSource
             list.Add(new ReleaseTag(tag, pre));
         }
         return list;
+    }
+
+    /// <summary>
+    /// Saves Vodka's scripts/get-runtimes.ps1 from its latest release into <paramref name="folder"/> and returns its
+    /// path. MiniXS and the CNF runners use the same runtime files, so downloading them must not need Vodka installed.
+    /// The script needs no other file of the repository.
+    /// </summary>
+    public static async Task<string> DownloadRuntimeScriptAsync(string gitUrl, string folder, CancellationToken ct = default)
+    {
+        var repo = RepoPath(gitUrl) ?? throw new IOException("Not a GitHub repository: " + gitUrl);
+        var tag = await LatestReleaseTagAsync(gitUrl, ct) ?? throw new IOException("Vodka has no published release.");
+        var bytes = await Http.GetByteArrayAsync(
+            $"https://raw.githubusercontent.com/{repo}/{Uri.EscapeDataString(tag)}/scripts/get-runtimes.ps1", ct);
+        Directory.CreateDirectory(folder);
+        var script = Path.Combine(folder, "get-runtimes.ps1");
+        await File.WriteAllBytesAsync(script, bytes, ct);
+        return script;
     }
 
     public sealed record State(string Channel, string Tag, string StableSeen, string Head, string Built);
@@ -94,6 +123,7 @@ public static class VodkaSource
             $"built={state.Built}",
         });
 
+    /// <summary>Marks the source at its current head as built.</summary>
     public static void MarkBuilt(string dir)
     {
         var state = ReadState(dir);

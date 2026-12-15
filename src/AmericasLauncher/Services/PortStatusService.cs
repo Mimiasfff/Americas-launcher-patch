@@ -4,6 +4,7 @@ using System.Text.Json;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>One build of "The race" on portwatch-vi.xyz, as shown in the launcher.</summary>
 public sealed record RaceEntry(
     int Rank,
     string Name,
@@ -23,10 +24,16 @@ public sealed record RaceEntry(
 
 public sealed record PortStatusReport(string UpdatedAt, RaceEntry? Leader, double Top3Average, IReadOnlyList<RaceEntry> Race);
 
+/// <summary>
+/// Reads portwatch-vi.xyz/data/community.json (the site's main bar and race, from PortWatch Lab player tests).
+/// Rules, as on the site: status "testing" with a score; at least 10 reports with evidence; builds the site took
+/// down for a DMCA notice are not ranked. Ranked by score, then by number of testers.
+/// </summary>
 public sealed class PortStatusService
 {
     public const string SiteUrl = "https://portwatch-vi.xyz/";
 
+    /// <summary>The PortWatch Lab report page of one build; the build's key (e.g. victory-xmem) follows the #report/.</summary>
     public const string ReportUrlPrefix = "https://portwatch-vi.xyz/lab/#report/";
 
     private static readonly string[] CommunityUrls =
@@ -35,6 +42,7 @@ public sealed class PortStatusService
         "https://raw.githubusercontent.com/4lwayz/portwatch-vi/main/data/community.json"
     ];
 
+    /// <summary>Repositories the site disabled after a DMCA notice (its tracker note, 1 Dec 2026).</summary>
     private static readonly HashSet<string> RetiredRepos = new(StringComparer.OrdinalIgnoreCase)
     {
         "trustno1-coder/VIctory-NVIDIA",

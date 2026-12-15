@@ -9,6 +9,10 @@ namespace AmericasLauncher;
 
 public partial class MainWindow
 {
+    /// <summary>
+    /// The busy bar of the Launch page: a highlight that slides from the left edge to the right edge of the track and
+    /// starts again. It is animated across the real track width, so the reset happens while it is clipped out of view.
+    /// </summary>
     private void WireProgressSweep()
     {
         DependencyPropertyDescriptor.FromProperty(ProgressBar.IsIndeterminateProperty, typeof(ProgressBar))
@@ -25,6 +29,7 @@ public partial class MainWindow
             var track = Progress.Template?.FindName("PART_Track", Progress) as Grid;
             if (glow == null || track == null) return;
 
+            // The template's transform can be frozen (it cannot be animated then): give the glow its own one.
             var move = glow.RenderTransform as TranslateTransform;
             if (move == null || move.IsFrozen)
             {
@@ -47,6 +52,7 @@ public partial class MainWindow
         }
         catch (InvalidOperationException)
         {
+            // The busy bar is cosmetic: a failed animation must never close the launcher.
         }
     }
 }

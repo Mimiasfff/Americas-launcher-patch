@@ -6,19 +6,35 @@ using AmericasLauncher.Models;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// Reads, writes and applies a runner's launch settings (environment variables and extra arguments).
+/// Values may use {sourceDir}, {gameFolder}, {gameExe} and {file:relative\path}, the trimmed text of a file
+/// inside the runner's source folder. Nothing here throws on bad input: problems become warnings.
+/// </summary>
 public static partial class LaunchOptionsService
 {
+    /// <summary>Windows' limit for one environment variable's value.</summary>
     public const int MaxValueLength = 32767;
 
+    /// <summary>The most a {file:...} placeholder reads; anything bigger could not fit in a variable anyway.</summary>
     public const long MaxFileBytes = 1024 * 1024;
 
     [GeneratedRegex(@"\{file:([^}]+)\}")]
     private static partial Regex FilePlaceholderRegex();
 
+    /// <summary>
+    /// Windows' own rule for a variable name: not empty, no '=' and no null character (so names like
+    /// ProgramFiles(x86) are fine). Leading or trailing spaces are not allowed, to catch typing slips.
+    /// </summary>
     public static bool IsValidName(string? name) =>
         !string.IsNullOrEmpty(name) && name.Length <= 1024 && name.Trim() == name &&
         name.IndexOfAny(['=', '\0']) < 0;
 
+    /// <summary>
+    /// Why a value cannot be passed to a process, or null when it is fine. Line breaks are allowed (a
+    /// {file:...} list can span lines, e.g. the nvidia runner's ray-tracing skip list); a null character or a
+    /// value over Windows' limit would make starting the process fail.
+    /// </summary>
     public static string? CheckValue(string? value)
     {
         if (value == null) return null;
@@ -27,6 +43,10 @@ public static partial class LaunchOptionsService
         return null;
     }
 
+    /// <summary>
+    /// Parses "NAME=value" lines. Blank lines and lines starting with '#' are ignored; a later line for the
+    /// same name replaces an earlier one, at the later position. Problems are returned in <paramref name="errors"/>.
+    /// </summary>
     public static Dictionary<string, string> ParseEnv(string? text, out List<string> errors)
     {
         errors = new List<string>();
@@ -66,6 +86,7 @@ public static partial class LaunchOptionsService
         return env;
     }
 
+    /// <summary>The runner's launch arguments followed by the user's extra arguments.</summary>
     public static string ComposeArgs(string launchArgs, RunnerLaunchOptions? options)
     {
         var extra = options?.ExtraArgs?.Trim() ?? "";
@@ -73,6 +94,10 @@ public static partial class LaunchOptionsService
         return string.IsNullOrWhiteSpace(launchArgs) ? extra : launchArgs.TrimEnd() + " " + extra;
     }
 
+    /// <summary>
+    /// The environment variables to apply, with placeholders filled in. A variable that cannot be used (bad
+    /// name, unreadable file, too long, a null character) is left out with a warning. A null value means "remove".
+    /// </summary>
     public static Dictionary<string, string?> ResolveEnv(
         RunnerLaunchOptions? options, string sourceDir, string gameFolder, string gameExe, Action<string> warn)
     {
@@ -105,6 +130,10 @@ public static partial class LaunchOptionsService
         return result;
     }
 
+    /// <summary>
+    /// Fills in the placeholders of one value. The simple ones first, then {file:...}, so the text read from a
+    /// file is used exactly as it is. <paramref name="problem"/> is set when a file cannot be used.
+    /// </summary>
     public static string ExpandValue(string raw, string sourceDir, string gameFolder, string gameExe, out string? problem)
     {
         string? fileProblem = null;
@@ -150,6 +179,7 @@ public static partial class LaunchOptionsService
         return value;
     }
 
+    /// <summary>Applies resolved variables to a process's environment.</summary>
     public static void Apply(IDictionary<string, string?> target, IReadOnlyDictionary<string, string?> env)
     {
         foreach (var (name, value) in env)

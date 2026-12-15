@@ -5,16 +5,26 @@ using AmericasLauncher.Models;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// The user's per-runner launch options, kept in their own file (launch-options.json next to config.json):
+/// launcher versions without this feature never rewrite it, and a problem with one file cannot take the other
+/// with it. Nothing here throws: a damaged file is kept aside under another name, and a file that cannot be
+/// opened is left untouched (saving is then refused instead of writing over it).
+/// </summary>
 public sealed class LaunchOptionsStore
 {
     public static string FilePath => Path.Combine(Paths.Root, "launch-options.json");
 
     private Dictionary<string, RunnerLaunchOptions> _runners = new(StringComparer.OrdinalIgnoreCase);
 
+    // Runners changed since the last successful save. A save writes only these on top of the file as it is on
+    // disk, so another launcher window's changes to other runners (or later changes to the same runner) survive.
     private readonly HashSet<string> _changed = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Set when the file could not be used at startup; says what happened to it.</summary>
     public string? LoadProblem { get; private set; }
 
+    /// <summary>Something the last save had to do that the user should know about (or null). Read once.</summary>
     public string? TakeNotice()
     {
         var notice = _notice;
@@ -23,11 +33,16 @@ public sealed class LaunchOptionsStore
     }
     private string? _notice;
 
+    /// <summary>
+    /// False when the file exists but could not be opened at startup (e.g. locked by another program):
+    /// saving would overwrite it, so nothing is written until the launcher is restarted.
+    /// </summary>
     public bool CanSave { get; private set; } = true;
 
     public RunnerLaunchOptions? Get(string runnerId) =>
         _runners.TryGetValue(runnerId, out var options) && !options.IsEmpty ? options : null;
 
+    /// <summary>Stores a runner's options in memory (empty options remove it). Call <see cref="Save"/> to write.</summary>
     public void Set(string runnerId, RunnerLaunchOptions options)
     {
         if (options.IsEmpty) _runners.Remove(runnerId);
@@ -62,6 +77,10 @@ public sealed class LaunchOptionsStore
         return store;
     }
 
+    /// <summary>
+    /// Writes the runners changed since the last save on top of the file as it is on disk now (to a temporary
+    /// file first, then swapped in). Returns an error message, or null.
+    /// </summary>
     public string? Save() => Save(FilePath);
 
     public string? Save(string path)
@@ -72,8 +91,9 @@ public sealed class LaunchOptionsStore
         switch (Read(path, out var onDisk, out var error))
         {
             case ReadResult.CannotOpen:
-                return error;
+                return error;   // try again on the next change
             case ReadResult.Damaged:
+                // Damaged since startup: keep it aside and write everything this window knows.
                 _notice = SetAside(path, out var aside)
                     ? $"The launch options file was damaged; it was kept as {aside} and rewritten."
                     : null;
@@ -115,10 +135,11 @@ public sealed class LaunchOptionsStore
         }
         catch (Exception ex)
         {
-            try { File.Delete(temp); } catch {   }
+            try { File.Delete(temp); } catch { /* best effort */ }
             return ex.Message;
         }
 
+        // In step with the file now, including what another window saved.
         _runners = merged;
         _changed.Clear();
         return null;
@@ -126,6 +147,7 @@ public sealed class LaunchOptionsStore
 
     private enum ReadResult { Ok, CannotOpen, Damaged }
 
+    /// <summary>Reads the file leniently, entry by entry (a value of an unexpected type is skipped). Never throws.</summary>
     private static ReadResult Read(string path, out Dictionary<string, RunnerLaunchOptions> runners, out string? error)
     {
         runners = new Dictionary<string, RunnerLaunchOptions>(StringComparer.OrdinalIgnoreCase);
@@ -139,7 +161,7 @@ public sealed class LaunchOptionsStore
         }
         catch (Exception ex)
         {
-            error = ex.Message;
+            error = ex.Message;   // locked, no permission, a folder ...
             return ReadResult.CannotOpen;
         }
 

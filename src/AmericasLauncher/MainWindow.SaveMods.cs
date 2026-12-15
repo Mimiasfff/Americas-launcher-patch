@@ -3,14 +3,17 @@ using System.Windows.Controls;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using AmericasLauncher.Models;
 using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+// Save and Mods pages, including the action to clear one runner's mods.
 public partial class MainWindow
 {
     private const int MaxListedFiles = 500;
 
+    /// <summary>The legacy mods location. Current Darner keeps mods under LocalAppData even when its data moves.</summary>
     private static string VictoryHome()
     {
         var overrideHome = Environment.GetEnvironmentVariable("VICTORY_HOME");
@@ -18,14 +21,21 @@ public partial class MainWindow
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "darner");
     }
 
+    /// <summary>The Victory based runners' home: %LOCALAPPDATA%\victory (their saves and mods live here).</summary>
     private static string VictoryBasedHome() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory");
 
+    /// <summary>
+    /// The saves folder: data\&lt;TITLE_ID&gt;\saves inside the given data folder. The title ID differs per computer and there is
+    /// normally just one, so the launcher looks for it (the newest one that has a saves folder).
+    /// </summary>
     private static string? FindSavesFolderIn(string? data)
     {
         try
         {
             if (!Directory.Exists(data)) return null;
+            // A new empty saves folder (a new title ID, a second profile) must not hide an older
+            // folder that still holds the saves: a folder with files wins over an empty one.
             return Directory.EnumerateDirectories(data)
                 .Select(d => Path.Combine(d, "saves"))
                 .Where(Directory.Exists)
@@ -36,6 +46,7 @@ public partial class MainWindow
         catch { return null; }
     }
 
+    /// <summary>True when the folder has something in it. A folder that cannot be read counts as empty.</summary>
     private static bool HasFiles(string folder)
     {
         try { return Directory.EnumerateFileSystemEntries(folder).Any(); }
@@ -59,7 +70,7 @@ public partial class MainWindow
                     names.Add(Path.GetRelativePath(root, entry) + (Directory.Exists(entry) ? "\\" : ""));
             }
         }
-        catch {   }
+        catch { /* a folder that cannot be read is shown as empty */ }
         names.Sort(StringComparer.OrdinalIgnoreCase);
         if (count > names.Count) names.Add($"... and {count - names.Count} more");
         return string.Join(Environment.NewLine, names);
@@ -112,7 +123,11 @@ public partial class MainWindow
         RefreshKerosenePanel();
         RefreshAchievementsPanel();
         RefreshRadioPanel();
-        RefreshMfgPanel();
+        RefreshModmeeState();
+        RefreshVarIableState();
+        RefreshSixmState();
+        RefreshTrueKeysPanel();
+        // The mods folder is never created here: it appears only when the runner makes it (or on install).
         _modsFolder = Path.Combine(VictoryHome(), "mods");
         ModsPathBox.Text = _modsFolder;
         ModsOpenButton.IsEnabled = Directory.Exists(_modsFolder);
@@ -123,20 +138,25 @@ public partial class MainWindow
 
     private static string CnfCommunityModsPath => Path.Combine(CnfCommunityFolder, "mods");
     private static string CnfAmdModsPath => Path.Combine(CnfAmdFolder, "mods");
+    // Gimzzy has no mod loader yet: the row only shows where its mods folder would be.
     private static string CnfGimzzyModsPath => Path.Combine(CnfGimzzyFolder, "mods");
 
-    private static void SetModsBox(TextBox? box, Button? open, string folder, bool onlyWhenInstalled = false)
+    /// <summary>Shows one mods folder in its box. It is not created here; Open is enabled only when the folder exists.</summary>
+    private static void SetModsBox(Controls.PathChip? box, Button? open, string folder, bool onlyWhenInstalled = false)
     {
         if (box == null || open == null) return;
         box.Text = folder;
+        // A CNF mods folder is made only once its runner is installed; before that the box just shows the path.
         if (onlyWhenInstalled && !CnfFilesPresentIn(Path.GetDirectoryName(folder) ?? ""))
         {
             open.IsEnabled = Directory.Exists(folder);
             return;
         }
+        // Never created here: a mods folder that is not there yet stays missing until the runner makes it.
         open.IsEnabled = Directory.Exists(folder);
     }
 
+    /// <summary>Refreshes the CNF mods boxes: Original, Community CNF-Larp, Larp-AMD and Gimzzy.</summary>
     private void RefreshCnfModsBoxes()
     {
         SetModsBox(CnfModsPathBox, CnfModsOpenButton, CnfModsPath, onlyWhenInstalled: true);
@@ -158,7 +178,7 @@ public partial class MainWindow
     private void ModsCommunityRefresh_Click(object sender, RoutedEventArgs e) => RefreshCnfModsBoxes();
 
     private void ModsCommunityClear_Click(object sender, RoutedEventArgs e) =>
-        ClearModsFolder(CnfCommunityModsPath, "Larpcity (Community)", () => { _config.WorldSmithInstalled.Remove(WorldSmithKeyCommunity); _config.AchievementsInstalled.Remove("Community"); _config.MfgUnlockerInstalled.Remove(WorldSmithKeyCommunity); });
+        ClearModsFolder(CnfCommunityModsPath, "Larpcity (Community)", () => { _config.WorldSmithInstalled.Remove(WorldSmithKeyCommunity); _config.AchievementsInstalled.Remove("Community"); });
 
     private void ModsAmdOpen_Click(object sender, RoutedEventArgs e)
     {
@@ -168,7 +188,7 @@ public partial class MainWindow
     private void ModsAmdRefresh_Click(object sender, RoutedEventArgs e) => RefreshCnfModsBoxes();
 
     private void ModsAmdClear_Click(object sender, RoutedEventArgs e) =>
-        ClearModsFolder(CnfAmdModsPath, "Larp-AMD", () => { _config.WorldSmithInstalled.Remove(WorldSmithKeyAmd); _config.AchievementsInstalled.Remove("AMD"); _config.MfgUnlockerInstalled.Remove(WorldSmithKeyAmd); });
+        ClearModsFolder(CnfAmdModsPath, "Larp-AMD", () => { _config.WorldSmithInstalled.Remove(WorldSmithKeyAmd); _config.AchievementsInstalled.Remove("AMD"); });
 
     private void ModsGimzzyOpen_Click(object sender, RoutedEventArgs e)
     {
@@ -183,7 +203,7 @@ public partial class MainWindow
     private void ModsRefresh_Click(object sender, RoutedEventArgs e) => RefreshModsPage();
 
     private void ModsClear_Click(object sender, RoutedEventArgs e) =>
-        ClearModsFolder(_modsFolder, "Darner", () => { _config.WorldSmithInstalled.Remove(WorldSmithKeyDarner); _config.MfgUnlockerInstalled.Remove(WorldSmithKeyDarner); });
+        ClearModsFolder(_modsFolder, "Darner", () => { _config.WorldSmithInstalled.Remove(WorldSmithKeyDarner); });
 
     private void ModsVodkaOpen_Click(object sender, RoutedEventArgs e)
     {
@@ -194,8 +214,10 @@ public partial class MainWindow
         ClearModsFolder(RunnerService.VodkaModsDirectory, "Vodka", () => { _config.WorldSmithInstalled.Remove(WorldSmithKeyVodka); _config.AchievementsInstalled.Remove("Vodka"); });
 
     private void ModsVicClear_Click(object sender, RoutedEventArgs e) =>
-        ClearModsFolder(_vicModsFolder, "VIctory Based Runners", () => { _config.WorldSmithInstalled.Remove(WorldSmithKeyVictory); _config.MfgUnlockerInstalled.Remove(WorldSmithKeyVictory); });
+        ClearModsFolder(_vicModsFolder, "VIctory Based Runners", () => { _config.WorldSmithInstalled.Remove(WorldSmithKeyVictory); });
 
+    // Check the live paths again after the dialog. A folder chosen for one runner can contain
+    // another runner, a custom data location or even the game itself.
     private bool CanClearMods(string folder)
     {
         if (!IsEnabled || LauncherBusy)
@@ -241,6 +263,7 @@ public partial class MainWindow
         return win.ShowDialog() == true;
     }
 
+    /// <summary>Deletes everything inside one runner's mods folder (the folder itself stays).</summary>
     private void ClearModsFolder(string? folder, string runner, Action? alsoForget)
     {
         if (folder == null || !Directory.Exists(folder)) return;
@@ -267,9 +290,12 @@ public partial class MainWindow
         if (_modsFolder != null && Directory.Exists(_modsFolder)) OpenFolder(_modsFolder);
     }
 
+    // ---- Victory based runners: %LOCALAPPDATA%\victory\data\<TITLE_ID>\saves and %LOCALAPPDATA%\victory\mods ----
 
     private string? _vicSavesFolder;
 
+    // Match LaunchService's precedence without evaluating unrelated options or reading file
+    // placeholders just because the player opened Save. Null and an empty value are distinct.
     private string? VodkaOption(Models.RunnerProfile profile, string key)
     {
         if (_launchStore.Get(profile.Id)?.Env.TryGetValue(key, out var value) == true) return value;
@@ -288,7 +314,7 @@ public partial class MainWindow
                 if (value.Contains("{file:", StringComparison.Ordinal)) return null;
                 if (value.Contains("{gameFolder}", StringComparison.Ordinal) && string.IsNullOrEmpty(_config.GameFolder))
                     return null;
-                value = LaunchOptionsService.ExpandValue(value, RunnerService.SourceDir(profile),
+                value = LaunchOptionsService.ExpandValue(value, RunnerService.RunDir(profile),
                     _config.GameFolder, _config.GameExe, out var problem);
                 if (problem != null) return null;
             }
@@ -303,18 +329,49 @@ public partial class MainWindow
         }
     }
 
-    private string? VodkaDataHome()
+    private string? VodkaDataHome(RunnerProfile? family = null)
     {
-        var normal = Path.Combine(RunnerService.VodkaRootDirectory, "data");
-        if (_profiles.FirstOrDefault(IsVodka) is not { } profile) return normal;
-        var data = VodkaOption(profile, "LARP_DATA_DIR");
+        // Match the data directory passed to this runner by LaunchService.
+        var profile = family ?? _profiles.FirstOrDefault(IsVodkaOnly);
+        var normal = Path.Combine(RunnerService.VodkaRootFor(profile), "data");
+        if (profile == null) return normal;
+        if (IsKovak(profile))
+            return VodkaOption(profile, "KOVAK_DATA_DIR") is { Length: > 0 } kovakData ? VodkaOptionPath(profile, kovakData) : normal;
+        var data = VodkaOption(profile, EnvPrefix(profile) + "DATA_DIR");
         if (data == null)
         {
-            if (!string.IsNullOrWhiteSpace(RunnerService.VodkaRoot)) return normal;
+            // RDNA always gets its own default, even in a non-portable installation.
+            if (profile.Id == "vodka-rdna" || Paths.IsPortable || !string.IsNullOrWhiteSpace(RunnerService.VodkaRoot)) return normal;
             if (Environment.GetEnvironmentVariable("LARP_DATA_DIR") is { Length: > 0 } inherited)
                 return VodkaOptionPath(profile, inherited, expand: false);
         }
         else if (data.Length > 0) return VodkaOptionPath(profile, data);
+
+        // With LARP_DATA_DIR unset, Vodka prefers an existing data folder beside its exe
+        // outside a source checkout (larp-core/src/config.rs) before using LocalAppData.
+        var beside = VodkaOptionPath(profile, "data", expand: false);
+        if (Directory.Exists(beside))
+        {
+            try
+            {
+                // Check each directory on the way up. A junction at data or any parent
+                // can point into a checkout, or lead out of one.
+                var dir = new DirectoryInfo(beside);
+                while (dir != null)
+                {
+                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0
+                        && dir.ResolveLinkTarget(true) is DirectoryInfo target)
+                        dir = target;
+                    if (File.Exists(Path.Combine(dir.FullName, ".larp-root"))) break;
+                    dir = dir.Parent;
+                }
+                if (dir == null) return beside;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
 
         var local = VodkaOption(profile, "LOCALAPPDATA");
         var home = local == null ? Environment.GetEnvironmentVariable("LOCALAPPDATA") : VodkaOptionPath(profile, local);
@@ -388,6 +445,7 @@ public partial class MainWindow
     {
         if (ModsVicPathBox == null) return;
         _vicModsFolder = Path.Combine(VictoryBasedHome(), "mods");
+        // Never created here: the folder appears only when the runner makes it (or on install).
         ModsVicPathBox.Text = _vicModsFolder;
         ModsVicOpenButton.IsEnabled = Directory.Exists(_vicModsFolder);
     }

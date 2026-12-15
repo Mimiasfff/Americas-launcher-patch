@@ -14,6 +14,8 @@ public partial class MainWindow
     {
         CnfGearMenu.IsOpen = false;
         if (CnfActive != CnfRunner.Community) return;
+        // The bundled Series S/X scripts set LARP_DATA_DIR to this package's data folder.
+        // An alternative folder is local to the viewer and never changes runner settings.
         var data = Path.Combine(CnfCommunityFolder, "data");
         var win = NewDialog("LarpCity · " + Localizer.T("Achievements"), 560, 510);
         win.MinWidth = 410;

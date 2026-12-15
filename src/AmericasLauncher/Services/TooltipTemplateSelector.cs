@@ -4,6 +4,10 @@ using System.Windows.Controls;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// Text tooltips wrap onto several lines (a plain string in a tooltip is a single line that gets cut off at the
+/// tooltip's width). Other content keeps the default template.
+/// </summary>
 public sealed class TooltipTemplateSelector : DataTemplateSelector
 {
     public DataTemplate? TextTemplate { get; set; }

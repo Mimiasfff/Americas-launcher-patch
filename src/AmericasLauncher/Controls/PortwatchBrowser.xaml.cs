@@ -41,13 +41,17 @@ internal partial class PortwatchBrowser : UserControl
     private PortwatchRunner? _destination;
     private bool _closing;
     private bool _filtering;
+    private readonly bool _mine;
+    private string? _selectedId;
     private PortwatchMod? Selected => (Results.SelectedItem as Row)?.Item;
     private string? Build => (Runner.SelectedItem as Choice)?.Key;
     internal string? BuiltIn { get; private set; }
 
     internal PortwatchBrowser(Func<IReadOnlyList<PortwatchRunner>> runners,
-        Func<string, PortwatchRunner?> current, PortwatchClient? client = null)
+        Func<string, PortwatchRunner?> current, PortwatchClient? client = null, bool mine = false, string? selectedId = null)
     {
+        _mine = mine;
+        _selectedId = selectedId;
         _runners = runners;
         _current = current;
         _client = client ?? new PortwatchClient();
@@ -55,9 +59,9 @@ internal partial class PortwatchBrowser : UserControl
         Exit.Tag = RightToLeft ? "\uE72A" : "\uE72B";
         Loaded += (_, _) => Search.Focus();
         Category.Items.Add(new Choice(null, T("All categories")));
-        foreach (var pair in PortwatchCatalog.Categories) Category.Items.Add(new Choice(pair.Key, T(pair.Value)));
+
         Category.SelectedIndex = 0;
-        Sort.ItemsSource = new[] { T("Most liked"), T("Newest"), T("Name") };
+        Sort.ItemsSource = new[] { mine ? "Mimi's picks" : "Portwatch order", T("Newest"), T("Name"), T("Most liked") };
         Sort.SelectedIndex = 0;
         Actions.Visibility = Details.Visibility = Visibility.Collapsed;
     }
@@ -65,7 +69,18 @@ internal partial class PortwatchBrowser : UserControl
     internal async Task BrowseAsync()
     {
         Localizer.Apply(this);
-        await ReloadAsync();
+        if (_mine)
+        {
+            Heading.Text = "Mimi's Mods";
+            System.Windows.Automation.AutomationProperties.SetName(this, Heading.Text);
+            Toolbar.Visibility = RunnerFilters.Visibility = VoteLegend.Visibility = Visibility.Collapsed;
+            Sort.Visibility = Category.Visibility = Visibility.Collapsed;
+            Grid.SetColumnSpan(SearchPanel, 4);
+            SearchPanel.Margin = new Thickness(0, 0, 0, 12);
+            _catalog = PortwatchCatalog.FromListings(ModCatalog.MimiMods);
+            Filter();
+        }
+        else await ReloadAsync();
         await _closed.Task;
     }
 
@@ -74,6 +89,7 @@ internal partial class PortwatchBrowser : UserControl
         _closing = true;
         if (_operation != null)
         {
+            // Wait for staging or rollback to finish before releasing the runner settings.
             _operation.Cancel();
             return;
         }
@@ -94,6 +110,7 @@ internal partial class PortwatchBrowser : UserControl
 
     private async Task LoadCatalogAsync(CancellationToken token)
     {
+        // Keep the current results and the user's live filter choices until a replacement is ready.
         var fresh = await _client.FetchAsync(token);
         token.ThrowIfCancellationRequested();
         var runners = _runners();
@@ -102,6 +119,12 @@ internal partial class PortwatchBrowser : UserControl
         _filtering = true;
         try
         {
+            var category = (Category.SelectedItem as Choice)?.Key;
+            Category.Items.Clear();
+            Category.Items.Add(new Choice(null, T("All categories")));
+            foreach (var key in fresh.Mods.Select(m => m.Category).Distinct().OrderBy(k => PortwatchCatalog.Categories[k]))
+                Category.Items.Add(new Choice(key, T(PortwatchCatalog.Categories[key])));
+            Category.SelectedItem = Category.Items.Cast<Choice>().FirstOrDefault(c => c.Key == category) ?? Category.Items[0];
             Runner.Items.Clear();
             Runner.Items.Add(new Choice(null, T(runners.Count == 0 ? "No eligible runners" : "Choose a runner")));
             foreach (var runner in runners) Runner.Items.Add(new Choice(runner.Build, runner.Name));
@@ -115,7 +138,9 @@ internal partial class PortwatchBrowser : UserControl
         var refreshing = _catalog != null;
         _catalog = fresh;
         Filter(refreshing);
-        Notify(fresh.SnapshotOnly ? "Live reports are unavailable. Showing Portwatch’s published catalog." : "");
+        Notify(_selectedId != null && Selected == null ? "This mod is no longer listed. Try a different project."
+            : fresh.SnapshotOnly ? "Compatibility reports are unavailable. Check the creator’s guide." : "");
+        _selectedId = null;
     }
 
     private void Filters_Changed(object sender, RoutedEventArgs e)
@@ -135,7 +160,7 @@ internal partial class PortwatchBrowser : UserControl
     private void Filter(bool refreshing = false)
     {
         if (_catalog == null) return;
-        var previous = Selected?.Id;
+        var previous = _selectedId ?? Selected?.Id;
         var scroll = refreshing ? Results.Template?.FindName("Scroller", Results) as ScrollViewer : null;
         double offset = scroll?.VerticalOffset ?? 0;
         var search = Search.Text.Trim();
@@ -146,15 +171,18 @@ internal partial class PortwatchBrowser : UserControl
         {
             1 => matches.OrderByDescending(m => m.Listed),
             2 => matches.OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase),
-            _ => matches.OrderByDescending(m => m.Likes).ThenByDescending(m => m.Stars)
+            3 => matches.OrderByDescending(m => m.Likes).ThenByDescending(m => m.Stars),
+            _ => matches
         };
         var rows = sorted.Select(m => new Row(m)).ToList();
+        // Keeping the same project while changing runner does not raise SelectionChanged.
+        // Refresh compatibility and discard any release choice made for the old runner.
         _filtering = true;
         try
         {
             Results.ItemsSource = rows;
             Results.SelectedItem = rows.Find(r => r.Item.Id == previous)
-                ?? rows.FirstOrDefault(r => r.Item.Category != "launchers") ?? rows.FirstOrDefault();
+                ?? (_selectedId == null ? rows.FirstOrDefault() : null);
         }
         finally { _filtering = false; }
         bool sameProject = refreshing && previous != null && previous == Selected?.Id;
@@ -185,7 +213,18 @@ internal partial class PortwatchBrowser : UserControl
         Repo.Text = mod.Host + "/" + mod.Repo;
         Summary.Text = mod.Description.Length > 0 ? mod.Description : T("See the creator’s page for details.");
         Reports.ItemsSource = mod.Reports;
-        ReportNote.Text = mod.Reports.Count == 0 ? T("No compatibility reports yet.") : "";
+        Project.Content = mod.Listing?.HasGuide == true ? "Portwatch guide" : "README";
+        var platforms = mod.Listing?.Windows ?? "";
+        VoteLegend.Visibility = mod.Reports.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ReportNote.Text = (platforms.Length > 0 ? "Windows · " + platforms : "")
+            + (!_mine && mod.Reports.Count == 0 ? "  " + T("No compatibility reports yet.") : "");
+        if (_mine)
+        {
+            RunnerNote.Text = "Choose the package for your setup on GitHub.";
+            Review.Content = "Get latest release";
+            Review.IsEnabled = true;
+            return;
+        }
         RunnerNote.Text = mod.BuiltIn != null ? T("Choose a runner in the built-in installer.")
             : !mod.CanCheckRelease ? T("Follow the creator’s setup instructions for this project.")
             : Build == null ? T(Runner.Items.Count == 1 ? "Install a supported runner, then refresh." : "Choose a runner to review the install.")
@@ -209,6 +248,7 @@ internal partial class PortwatchBrowser : UserControl
     private async void Review_Click(object sender, RoutedEventArgs e)
     {
         if (_operation != null || Selected is not { } mod) return;
+        if (_mine) { Open(mod.Listing?.Releases); return; }
         if (mod.BuiltIn != null) { BuiltIn = mod.BuiltIn; Close(); return; }
         if (!mod.CanCheckRelease) { Open(mod.RepoUrl); return; }
         if (Build is not { } build) return;
@@ -306,6 +346,7 @@ internal partial class PortwatchBrowser : UserControl
     {
         if (_operation != null || _closing) return;
         using var cancellation = _operation = new CancellationTokenSource();
+        // Browsing remains available on refresh. Only a release review locks its input choices.
         Catalog.IsEnabled = refreshing;
         Actions.IsEnabled = Preview.IsEnabled = Refresh.IsEnabled = false;
         Progress.IsIndeterminate = true;
@@ -354,7 +395,7 @@ internal partial class PortwatchBrowser : UserControl
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => _operation?.Cancel();
     private void Back_Click(object sender, RoutedEventArgs e) => LeavePreview();
-    private void Site_Click(object sender, RoutedEventArgs e) => Open("https://portwatch-vi.xyz/mods/");
+    private void Site_Click(object sender, RoutedEventArgs e) => Open(ModCatalog.Site);
     private void Project_Click(object sender, RoutedEventArgs e) => Open(Selected?.ProjectUrl);
     private void Source_Click(object sender, RoutedEventArgs e) => Open(Selected?.RepoUrl);
     private void Open(string? url)

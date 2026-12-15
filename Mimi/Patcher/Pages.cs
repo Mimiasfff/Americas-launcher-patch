@@ -5,8 +5,9 @@ namespace Mimi;
 sealed partial class Patcher
 {
     const int LogLimit = 5000;
-    readonly Control[][] pages = new Control[3][];
-    readonly TabButton[] tabs = new TabButton[3];
+    const int ModsPage = 2, MimiPage = 3, LogPage = 4;
+    readonly Control[][] pages = new Control[5][];
+    readonly TabButton[] tabs = new TabButton[5];
     readonly List<string> logLines = new();
     int page;
     TextBox logBox = null!;
@@ -14,8 +15,8 @@ sealed partial class Patcher
 
     void AddTabs()
     {
-        string[] names = ["Patcher", "Play GTA VI", "Log"];
-        int[] x = [12, 112, 232], w = [94, 114, 62];
+        string[] names = ["Patcher", "Play GTA VI", "Mods", "Mimi's Mods", "Log"];
+        int[] x = [6, 80, 177, 232, 337], w = [72, 95, 53, 103, 42];
         for (int i = 0; i < tabs.Length; i++)
         {
             int index = i;
@@ -36,10 +37,11 @@ sealed partial class Patcher
             foreach (var control in pages[i]) control.Visible = i == index;
         }
         ResumeLayout();
-        AcceptButton = index switch { 0 => run, 1 => play, _ => copyLog };
+        AcceptButton = index switch { 0 => run, 1 => play, LogPage => copyLog, _ => null };
         Invalidate();
         if (index == 1) _ = RefreshPlay();
-        if (index == 2) { logBox.SelectionStart = logBox.TextLength; logBox.ScrollToCaret(); }
+        if (index == LogPage) { logBox.SelectionStart = logBox.TextLength; logBox.ScrollToCaret(); }
+        if (index == ModsPage && !catalogLoaded) _ = LoadMods();
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -63,8 +65,10 @@ sealed partial class Patcher
         frame.Controls.Add(logBox);
         Controls.Add(frame);
         copyLog = ActionButton("Copy log",18,595,604,43);
-        saveLog = ActionButton("Save log…",18,647,296,34,true);
-        clearLog = ActionButton("Clear log",326,647,296,34,true);
+        saveLog = ActionButton("Save log…", 18, 647, 178, 34, true);
+        switchPlay = ActionButton("Undo Play update", 206, 647, 228, 34);
+        switchPlay.Click += async (_, _) => await TogglePlay();
+        clearLog = ActionButton("Clear log", 444, 647, 178, 34, true);
         tip.SetToolTip(copyLog,"Copy the whole log to the clipboard.");
         tip.SetToolTip(saveLog,"Save the log as a text file.");
         copyLog.Click += (_,_) => {

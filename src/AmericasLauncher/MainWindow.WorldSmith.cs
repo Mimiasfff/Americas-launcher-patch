@@ -7,6 +7,11 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+/// <summary>
+/// Auto Mod Installer (Mods page): World Smith Trainer VI. Install downloads worldsmith.dll from the newest GitHub
+/// release, Install old lets the user pick an earlier release. Then the user chooses the runners (Darner, VIctory Based,
+/// Vodka, Community CNF-Larp and Larp-AMD). Only a completed download replaces the installed file.
+/// </summary>
 public partial class MainWindow
 {
     private const string WorldSmithApi = "https://git.gtahub.st/api/v1/repos/WorldSmith/WorldSmithTrainerVI/releases/latest";
@@ -14,13 +19,14 @@ public partial class MainWindow
     private const string WorldSmithPage = "https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI";
     private const string WorldSmithFile = "worldsmith.dll";
 
+    // Keys of AppConfig.WorldSmithInstalled (runner -> installed tag).
     private const string WorldSmithKeyDarner = "Darner";
     private const string WorldSmithKeyVictory = "VIctory";
     private const string WorldSmithKeyCommunity = "Community";
     private const string WorldSmithKeyAmd = "AMD";
     private const string WorldSmithKeyVodka = "Vodka";
 
-    private string? _wsLatestTag;
+    private string? _wsLatestTag;   // null until "Check for updates" (or Install) has read the release
     private string? _wsLatestUrl;
     private bool _wsBusy;
 
@@ -68,6 +74,7 @@ public partial class MainWindow
             : $"Up to date ({_wsLatestTag}).";
     }
 
+    /// <summary>Reads the tag and the worldsmith.dll download URL of one release. The URL is empty when the release has no dll.</summary>
     private static (string Tag, string Url) WorldSmithReadRelease(System.Text.Json.JsonElement release)
     {
         var tag = JsonText(release, "tag_name");
@@ -82,6 +89,7 @@ public partial class MainWindow
         return (tag, "");
     }
 
+    /// <summary>Reads the newest release. Returns false (with a message) when it cannot.</summary>
     private async Task<bool> WorldSmithFetchLatestAsync()
     {
         try
@@ -104,6 +112,7 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Reads up to 30 releases that have a worldsmith.dll, newest first.</summary>
     private static async Task<List<(string Tag, string Url)>> WorldSmithFetchReleasesAsync()
     {
         var list = new List<(string Tag, string Url)>();
@@ -132,6 +141,7 @@ public partial class MainWindow
     private void WorldSmithGitHub_Click(object sender, RoutedEventArgs e) =>
         AmericasLauncher.Services.ExternalLink.Open(WorldSmithPage);
 
+    /// <summary>Deletes only worldsmith.dll from the runners it is installed for.</summary>
     private void WorldSmithDelete_Click(object sender, RoutedEventArgs e)
     {
         if (_wsBusy) return;
@@ -157,6 +167,7 @@ public partial class MainWindow
             LocBox.Show("Could not delete everything: " + string.Join("; ", errors), "World Smith Trainer VI", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 
+    /// <summary>Asks which runner(s) to install into. Installed runners start checked. Null when cancelled.</summary>
     private List<string>? WorldSmithAskRunners(List<string> preselected)
     {
         CheckBox RunnerBox(string label, string key) => new()
@@ -213,6 +224,7 @@ public partial class MainWindow
         WorldSmithInstallMenu.IsOpen = true;
     }
 
+    /// <summary>Install: downloads the newest worldsmith.dll.</summary>
     private async void WorldSmithInstallLatest_Click(object sender, RoutedEventArgs e)
     {
         WorldSmithInstallMenu.IsOpen = false;
@@ -229,6 +241,7 @@ public partial class MainWindow
         await WorldSmithInstallAsync(_wsLatestTag!, _wsLatestUrl!);
     }
 
+    /// <summary>Install old: the user picks an earlier release, then the runners, then that release's dll is downloaded.</summary>
     private async void WorldSmithInstallOld_Click(object sender, RoutedEventArgs e)
     {
         WorldSmithInstallMenu.IsOpen = false;
@@ -259,6 +272,7 @@ public partial class MainWindow
         await WorldSmithInstallAsync(tag, url);
     }
 
+    /// <summary>Lists the releases, one button each. Returns the picked release, or nulls when closed.</summary>
     private (string? Tag, string? Url) WorldSmithPickRelease(List<(string Tag, string Url)> releases)
     {
         var win = NewDialog("Install an older World Smith Trainer VI", 520, 560);
@@ -293,6 +307,7 @@ public partial class MainWindow
         return (pickedTag, pickedUrl);
     }
 
+    /// <summary>Asks the runners, then downloads one release's worldsmith.dll and copies it into each chosen runner.</summary>
     private async Task WorldSmithInstallAsync(string tag, string url)
     {
         var chosen = WorldSmithAskRunners(WorldSmithInstalledRunners());

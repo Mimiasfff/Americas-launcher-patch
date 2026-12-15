@@ -10,6 +10,7 @@ namespace AmericasLauncher;
 
 public partial class MainWindow
 {
+    // ---- Custom Runners: rename (Launch page, pencil on the card) -----------------------------------------------
 
     private void ApplyCustomRunnerNames()
     {
@@ -20,7 +21,7 @@ public partial class MainWindow
 
     private void RenameRunner_Click(object sender, RoutedEventArgs e)
     {
-        e.Handled = true;
+        e.Handled = true;   // not a click on the card
         if (sender is not Button { Tag: RunnerProfile profile } || !profile.IsCustom) return;
         var name = AskText("Rename runner", "Name for this Custom Runner:", profile.Name);
         if (name != null) SetCustomRunnerName(profile, name);
@@ -38,6 +39,7 @@ public partial class MainWindow
         UpdateOneClickState();
     }
 
+    /// <summary>A small window in the launcher's colours with one text box. Null when cancelled.</summary>
     private string? AskText(string title, string label, string initial)
     {
         var box = new TextBox
@@ -57,6 +59,7 @@ public partial class MainWindow
         return result;
     }
 
+    /// <summary>A colour token from Themes/ModernTheme.xaml (see <see cref="ThemeBrushes"/>).</summary>
     private static Brush Themed(string key) => ThemeBrushes.Get(key);
 
     private static TextBlock Txt(string text, double size = 13, string color = "Text.BodyMuted") => new()
@@ -71,7 +74,8 @@ public partial class MainWindow
             Title = title, Owner = this, Width = width, Height = height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = Themed("Surface.Dialog"), Foreground = Themed("Text.Heading"), ShowInTaskbar = false, ResizeMode = ResizeMode.CanResize
         };
-        win.Loaded += (_, _) => Localizer.Apply(win);
+        ThemeService.ApplyWindowTheme(win);
+        win.Loaded += (_, _) => Localizer.Apply(win);   // the launcher language
         return win;
     }
 
@@ -95,12 +99,15 @@ public partial class MainWindow
         return grid;
     }
 
+    // ---- Home > Quick Play --------------------------------------------------------------------------------------
 
+    // Quick Play for the CNF runners: the setup stores "cnf:original", "cnf:community" or "cnf:amd" as the runner id.
     private static CnfRunner? QuickCnfRunner(string id) => id switch
     {
         "cnf:original" => CnfRunner.Original,
         "cnf:community" => CnfRunner.Community,
         "cnf:amd" => CnfRunner.Amd,
+        "cnf:gimzzy" => CnfRunner.Gimzzy,
         _ => null
     };
 
@@ -108,6 +115,7 @@ public partial class MainWindow
     {
         CnfRunner.Community => "cnf:community",
         CnfRunner.Amd => "cnf:amd",
+        CnfRunner.Gimzzy => "cnf:gimzzy",
         _ => "cnf:original"
     };
 
@@ -115,21 +123,23 @@ public partial class MainWindow
 
     private CnfRunner? OneClickCnf => QuickCnfRunner(_config.OneClickRunnerId);
 
+    /// <summary>The selected executable exists inside the selected game folder.</summary>
     private bool GameSetupDone => GamePathProblem() == null;
 
+    /// <summary>Settings: the label and the Game Folder card turn red while the Game Folder or the Game Executable is missing.</summary>
     private void UpdateGameSetupIndicators()
     {
         if (SettingsNavLabel == null || GameSetupCard == null) return;
         if (GameSetupDone)
         {
             SettingsNavLabel.ClearValue(TextBlock.ForegroundProperty);
-            GameSetupCard.BorderBrush = Themed("Border.Card");
+            GameSetupCard.SetResourceReference(Border.BorderBrushProperty, "Border.Card");
             GameSetupCard.BorderThickness = new Thickness(1);
         }
         else
         {
-            SettingsNavLabel.Foreground = Themed("Status.DangerStrong");
-            GameSetupCard.BorderBrush = Themed("Status.DangerStrong");
+            SettingsNavLabel.SetResourceReference(TextBlock.ForegroundProperty, "Status.DangerStrong");
+            GameSetupCard.SetResourceReference(Border.BorderBrushProperty, "Status.DangerStrong");
             GameSetupCard.BorderThickness = new Thickness(2);
         }
     }
@@ -139,6 +149,7 @@ public partial class MainWindow
     private ImageSource? _bannerArt;
     private bool _bannerArtApplied;
 
+    /// <summary>Prefer the existing root layout. Some installations keep the image under game instead.</summary>
     private System.Windows.Media.Imaging.BitmapImage? LoadGameSplash(out bool found)
     {
         found = false;
@@ -154,6 +165,7 @@ public partial class MainWindow
                 var stamp = (file.FullName, file.LastWriteTimeUtc, file.Length);
                 if (_splashImage != null && stamp == _splashFile) return _splashImage;
 
+                // Avoid WPF's URI cache when the game replaces an image at the same path.
                 using var stream = file.OpenRead();
                 var bmp = new System.Windows.Media.Imaging.BitmapImage();
                 bmp.BeginInit();
@@ -164,11 +176,12 @@ public partial class MainWindow
                 _splashFile = stamp;
                 return _splashImage = bmp;
             }
-            catch (Exception) {   }
+            catch (Exception) { /* An unreadable root image must not hide a working nested one. */ }
         }
         return _splashImage = null;
     }
 
+    /// <summary>The cover art the launcher was built with (assets\covers\cover.png or .jpg), or null when there is none.</summary>
     internal static System.Windows.Media.Imaging.BitmapImage? LoadCoverArt() => CoverArt.Value;
 
     private static readonly Lazy<System.Windows.Media.Imaging.BitmapImage?> CoverArt = new(ReadCoverArt);
@@ -183,15 +196,17 @@ public partial class MainWindow
             using var stream = assembly.GetManifestResourceStream(name)!;
             var bmp = new System.Windows.Media.Imaging.BitmapImage();
             bmp.BeginInit();
-            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;   // the stream is closed after this
             bmp.StreamSource = stream;
             bmp.EndInit();
             bmp.Freeze();
             return bmp;
         }
-        catch (Exception) { return null; }
+        catch (Exception) { return null; }   // not a picture: the game's splash is used
     }
 
+    /// <summary>Launch, CNF and the runner pages show the cover art, else the game's own splash (xbs_splash.png in the Game
+    /// Folder). Without either the banners are a plain dark surface.</summary>
     private void UpdateBannerArt(ImageSource? art)
     {
         if (LaunchBannerArt == null || CnfBannerArt == null) return;
@@ -214,17 +229,21 @@ public partial class MainWindow
         }
         LaunchBanner.Background = LaunchBannerArt;
         CnfBanner.Background = CnfBannerArt;
+        // Launch, CNF and Darner's page show the whole splash the same way, a little higher so the VI sits mid-banner;
+        // Launch and CNF are narrower (their list sits beside them), so there it moves right to clear the text.
         PinBannerArt(LaunchBanner, LaunchBannerArt, art, 1400, 0.5, -40, 160);
         PinBannerArt(CnfBanner, CnfBannerArt, art, 1400, 0.5, -40, 160);
         NvidiaBanner.Background = NvidiaBannerArt;
         PinBannerArt(NvidiaBanner, NvidiaBannerArt, art, 1400, 0.5, -40);
     }
 
+    /// <summary>Draws the art at a fixed width (in DIPs), centred in its banner, instead of stretching it to the banner:
+    /// resizing the window then only shows more or less of its sides, and nothing zooms or drifts.</summary>
     private static void PinBannerArt(FrameworkElement host, System.Windows.Media.ImageBrush brush,
                                      System.Windows.Media.ImageSource src, double baseWidth, double anchorY, double shiftY, double shiftX = 0,
                                      Rect? crop = null)
     {
-        var box = crop ?? new Rect(0, 0, 1, 1);
+        var box = crop ?? new Rect(0, 0, 1, 1);   // the part of the picture to show, in 0..1 units
         brush.ImageSource = src;
         brush.Viewbox = box;
         brush.Stretch = System.Windows.Media.Stretch.Fill;
@@ -234,11 +253,15 @@ public partial class MainWindow
         {
             var w = host.ActualWidth; var h = host.ActualHeight;
             if (w <= 0 || h <= 0) return;
+            // Fixed size, but always wide enough to run past both edges of the banner (shift included, plus a bleed
+            // that hides the splash's own dark outer frame), so the art never stops short of the card's edge.
             const double bleed = 24;
             var width = Math.Max(Math.Max(baseWidth, w + 2 * Math.Abs(shiftX) + 2 * bleed), (h + 2 * bleed) / ratio);
             var height = width * ratio;
+            // anchorY: 0 = top edge, 0.5 = centred, 1 = bottom edge
             brush.Viewport = new Rect((w - width) / 2 + shiftX, (h - height) * anchorY + shiftY, width, height);
         }
+        // Each brush's latest placement lives in the host's Tag, so new art (and the slide layers) follow every resize.
         if (host.Tag is not Dictionary<System.Windows.Media.ImageBrush, Action> placements)
         {
             placements = new Dictionary<System.Windows.Media.ImageBrush, Action>();
@@ -249,6 +272,7 @@ public partial class MainWindow
         Place();
     }
 
+    /// <summary>The Home banner: the game picture (xbs_splash.png in the Game Folder) once Quick Play is set up, else the launcher's own.</summary>
     private void UpdateQuickPlayImage()
     {
         var setupDone = OneClickProfile != null || OneClickCnf != null;
@@ -264,6 +288,7 @@ public partial class MainWindow
             hint = "The game picture will show here after the Quick Play setup.";
         else if (bmp != null)
         {
+            // Cut from the picture's exact centre (ApplyQuickPlayCrop), not from the top left.
             QuickPlayImage.Fill = new System.Windows.Media.ImageBrush(bmp);
             QuickPlayImage.SizeChanged -= QuickPlayImage_SizeChanged;
             QuickPlayImage.SizeChanged += QuickPlayImage_SizeChanged;
@@ -273,7 +298,8 @@ public partial class MainWindow
             return;
         }
         else hint = found ? "xbs_splash.png could not be read." : "xbs_splash.png was not found in the Game Folder.";
-        QuickPlayImage.SizeChanged -= QuickPlayImage_SizeChanged;
+        // No game picture yet: the launcher's own skyline, so Home is never an empty box.
+        QuickPlayImage.SizeChanged -= QuickPlayImage_SizeChanged;   // the splash's crop does not apply to it
         QuickPlayImage.Fill = QuickPlayDefaultArt.Value;
         QuickPlayImage.Visibility = Visibility.Visible;
         QuickPlayImageHint.Text = hint;
@@ -285,7 +311,7 @@ public partial class MainWindow
             new Uri("pack://application:,,,/AmericasLauncher;component/assets/background.jpg")))
         { Stretch = System.Windows.Media.Stretch.UniformToFill });
 
-    private bool _oneClickUpdateReady;
+    private bool _oneClickUpdateReady;   // the button says "Update" (a check found something)
 
     private RunnerProfile? OneClickProfile =>
         string.IsNullOrEmpty(_config.OneClickRunnerId) ? null : _profiles.FirstOrDefault(p => p.Id == _config.OneClickRunnerId);
@@ -337,6 +363,7 @@ public partial class MainWindow
         if (OneClickProfile is { } p) ShowRunnerSettingsPopup(p, finishSetup: false);
     }
 
+    /// <summary>New Setup from Home: asks before it replaces an existing setup, then shows the list.</summary>
     private void OneClickNewSetup_Click(object sender, RoutedEventArgs e)
     {
         OneClickMenu.IsOpen = false;
@@ -345,9 +372,20 @@ public partial class MainWindow
             if (LocBox.Show("Start a new setup? It replaces the current one.", "New Setup", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;
         }
+        ShowNewSetup(null);
+    }
 
-        var items = new List<object> { new CnfListItem() };
-        items.AddRange(_profiles.Where(p => !p.IsCustom));
+    /// <summary>
+    /// The New Setup list: the three CNF runners and Gimzzy, then the launcher's runners. Used from Home and from the
+    /// welcome setup (owner = that window, so the list stays on top of it).
+    /// </summary>
+    internal void ShowNewSetup(Window? owner)
+    {
+        var items = new List<object>
+        {
+            new CnfListItem(CnfRunner.Original), new CnfListItem(CnfRunner.Community), new CnfListItem(CnfRunner.Amd), new CnfListItem(CnfRunner.Gimzzy),
+        };
+        items.AddRange(_profiles.Where(p => !p.IsCustom));   // Custom Runners are not offered in Quick Play
         var list = new ListBox
         {
             ItemsSource = items, DisplayMemberPath = "Name", Background = Themed("Surface.Field"), Foreground = Themed("Text.Heading"),
@@ -355,6 +393,7 @@ public partial class MainWindow
         };
         object? picked = null;
         var win = NewDialog("New Setup", 460, 440);
+        if (owner != null) win.Owner = owner;
         var next = new Button { Content = "Next", Style = (Style)FindResource("PatriotBlueButton"), Padding = new Thickness(22, 8, 22, 8), IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
         var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("SecondaryButton"), Padding = new Thickness(18, 8, 18, 8), IsCancel = true };
         next.Click += (_, _) => { picked = list.SelectedItem; if (picked != null) win.Close(); };
@@ -362,40 +401,36 @@ public partial class MainWindow
         list.MouseDoubleClick += (_, _) => { picked = list.SelectedItem; if (picked != null) win.Close(); };
         win.Content = DialogLayout(new UIElement[] { Txt("1. Choose the runner for Quick Play:", 14, "Text.Heading"), list }, next, cancel);
         win.ShowDialog();
-        if (picked is CnfListItem) { PickCnfQuickRunner(); return; }
-        if (picked is RunnerProfile profile) ShowRunnerSettingsPopup(profile, finishSetup: true);
+        RouteNewSetup(picked, owner);
     }
 
-    public sealed record CnfListItem
+    /// <summary>Starts the setup of the runner chosen in New Setup, or of a runner picked by its button in the welcome setup.</summary>
+    internal void RouteNewSetup(object? picked, Window? owner)
     {
-        public string Name => "CNF (Larp)";
-    }
-
-    private void PickCnfQuickRunner()
-    {
-        CnfRunner? chosen = null;
-        var win = NewDialog("CNF setup", 460, 300);
-        Button Choice(string text, CnfRunner r)
+        if (picked is CnfListItem cnf)
         {
-            var b = new Button { Content = text, Style = (Style)FindResource("PatriotBlueButton"), Height = 28, Padding = new Thickness(18, 0, 18, 0), Margin = new Thickness(0, 0, 0, 8), FontSize = 14 };
-            b.Click += (_, _) => { chosen = r; win.Close(); };
-            return b;
+            // CNF installs on its own page and asks its questions in that page's log, which the welcome setup would
+            // cover and block: the welcome setup ends first.
+            if (owner is WelcomeSetupWindow welcome) welcome.FinishAndContinue(() => StartCnfQuickSetup(cnf.Runner));
+            else StartCnfQuickSetup(cnf.Runner);
+            return;
         }
-        var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("SecondaryButton"), Padding = new Thickness(18, 8, 18, 8), IsCancel = true };
-        cancel.Click += (_, _) => win.Close();
-        win.Content = DialogLayout(new UIElement[]
-        {
-            Txt("Which CNF version should Quick Play use?", 14, "Text.Heading"),
-            Choice(CnfDisplayName(CnfRunner.Original), CnfRunner.Original),
-            Choice(CnfDisplayName(CnfRunner.Community), CnfRunner.Community),
-            Choice(CnfDisplayName(CnfRunner.Amd), CnfRunner.Amd),
-        }, cancel);
-        win.ShowDialog();
-        if (chosen is { } r) StartCnfQuickSetup(r);
+        if (picked is not RunnerProfile profile) return;
+        if (profile.Id is "vodka" or "vodka-rdna" or "sandbar" or "victory-bogdy") ShowQuickSetupDialog(profile, owner);   // MainWindow.QuickSetup.cs
+        else if (profile.Id == "minixs") ShowMiniXsQuickSetup(owner);
+        else ShowRunnerSettingsPopup(profile, finishSetup: true, owner: owner);
     }
 
+    /// <summary>One CNF runner in the New Setup list.</summary>
+    internal sealed record CnfListItem(CnfRunner Runner)
+    {
+        public string Name => CnfDisplayName(Runner);
+    }
+
+    /// <summary>The CNF setup started from Quick Play; it is finished when its configure ends.</summary>
     private CnfRunner? _quickSetupCnf;
 
+    /// <summary>Installs the chosen CNF version (when it is not there yet); its configure then finishes the setup.</summary>
     private void StartCnfQuickSetup(CnfRunner r)
     {
         if (GamePathProblem() is { } problem)
@@ -404,10 +439,10 @@ public partial class MainWindow
             ShowGameSettings();
             return;
         }
-        if (!OpenCnfSection(r)) return;
+        if (!OpenCnfSection(r)) return;   // CNF is busy with another version: that one stays the shown one
         if (CnfFilesPresent && !CnfConfigureIsPending(r))
         {
-            FinishQuickSetupCnf(r);
+            FinishQuickSetupCnf(r);   // already installed and configured: nothing to download or configure
             return;
         }
         if (_cnfBusy || _cnfRunning)
@@ -416,10 +451,11 @@ public partial class MainWindow
             return;
         }
         _quickSetupCnf = r;
-        if (CnfFilesPresent) ConfigureQuickSetupCnf();
+        if (CnfFilesPresent) ConfigureQuickSetupCnf();   // installed, but its configure was stopped or failed: only that is run again
         else CnfInstallLast_Click(this, new RoutedEventArgs());
     }
 
+    /// <summary>Runs configure for a CNF version whose files are already there, and ends the setup by its result.</summary>
     private async void ConfigureQuickSetupCnf()
     {
         try
@@ -434,6 +470,7 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Ends a Quick Play setup that waited on configure: completed when configure finished, not completed otherwise.</summary>
     private void EndQuickSetupCnf(bool configured)
     {
         if (_quickSetupCnf is not { } quick) return;
@@ -441,6 +478,7 @@ public partial class MainWindow
         else FailQuickSetupCnf();
     }
 
+    /// <summary>Configure was stopped or failed: the setup is not saved, and the user is told how to finish it.</summary>
     private void FailQuickSetupCnf()
     {
         _quickSetupCnf = null;
@@ -448,6 +486,7 @@ public partial class MainWindow
             "Quick Play", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
+    /// <summary>Called when the CNF configure starts: Original CNF needs its answers from the log, so the user is pointed there.</summary>
     private void QuickSetupCnfConfiguring()
     {
         if (_quickSetupCnf != CnfRunner.Original) return;
@@ -455,6 +494,7 @@ public partial class MainWindow
             LocBox.Show("Please select the required information from the log.", "Quick Play", MessageBoxButton.OK, MessageBoxImage.Information)));
     }
 
+    /// <summary>Saves the CNF version as the Quick Play runner, says the setup is completed and goes back to Home.</summary>
     private void FinishQuickSetupCnf(CnfRunner r)
     {
         _quickSetupCnf = null;
@@ -466,7 +506,11 @@ public partial class MainWindow
         HomeNavButton.IsChecked = true;
     }
 
-    private bool ShowRunnerSettingsPopup(RunnerProfile profile, bool finishSetup, bool isNew = false)
+    /// <summary>
+    /// Shows the runner's own settings (the same controls as on the Nvidia page, or in Settings) in a pop-up: the controls are
+    /// moved into the pop-up and put back when it closes. "Save" saves them, closes the pop-up and, for a new setup, finishes it.
+    /// </summary>
+    private bool ShowRunnerSettingsPopup(RunnerProfile profile, bool finishSetup, bool isNew = false, Window? owner = null)
     {
         Expander host;
         string title;
@@ -491,7 +535,7 @@ public partial class MainWindow
 
         if (host.Content is not UIElement content) return false;
         host.Content = null;
-        if (profile.IsCustom) { _customPopupSlot = profile.Id; UpdateCustomRunnerBlocks(); }
+        if (profile.IsCustom) { _customPopupSlot = profile.Id; UpdateCustomRunnerBlocks(); }   // this runner's URL only, even if something refreshes the blocks while the pop-up is open
         var restoreCustom = profile.IsCustom ? PrepareCustomBlockForPopup(profile.Id) : null;
 
         var scroller = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = content };
@@ -502,13 +546,15 @@ public partial class MainWindow
         };
         var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("SecondaryButton"), Padding = new Thickness(18, 8, 18, 8), IsCancel = true };
         var win = NewDialog(title, profile.IsCustom ? 720 : 940, profile.IsCustom ? 300 : 760);
+        if (owner != null) win.Owner = owner;
         win.MinWidth = profile.IsCustom ? 560 : 700;
-        if (profile.IsCustom) win.SizeToContent = SizeToContent.Height;
+        if (profile.IsCustom) win.SizeToContent = SizeToContent.Height;   // as tall as its content, no empty gap above the buttons
         var grid = new Grid { Margin = new Thickness(20) };
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+        // Custom Runners: the name next to the URL, so a new one is set up in one place.
         TextBox? nameBox = null;
         if (profile.IsCustom)
         {
@@ -529,7 +575,7 @@ public partial class MainWindow
         barRow.Children.Add(bar);
 
         var removeRequested = false;
-        if (profile.IsCustom && !isNew)
+        if (profile.IsCustom && !isNew)   // a new runner is undone by Cancel
         {
             var remove = new Button { Content = "Remove", Style = (Style)FindResource("QuietDangerButton"), HorizontalAlignment = HorizontalAlignment.Left };
             remove.Click += (_, _) =>
@@ -554,7 +600,7 @@ public partial class MainWindow
         cancel.Click += (_, _) => win.Close();
         win.Closed += (_, _) =>
         {
-            scroller.Content = null;
+            scroller.Content = null;   // the controls go back where they were
             host.Content = content;
             if (profile.IsCustom) { _customPopupSlot = null; restoreCustom?.Invoke(); UpdateCustomRunnerBlocks(); }
         };
@@ -576,6 +622,10 @@ public partial class MainWindow
         return saved || removeRequested;
     }
 
+    /// <summary>
+    /// The Custom Runner's URL block is shared with Settings. In the pop-up its label says what to enter, a hint shows an
+    /// example, and the inline Save is hidden ("Save and close" saves the URL). The returned action puts it all back.
+    /// </summary>
     private Action PrepareCustomBlockForPopup(string id)
     {
         var block = CustomBlock(id);
@@ -601,6 +651,7 @@ public partial class MainWindow
         };
     }
 
+    /// <summary>The app's own confirm dialog for removing a Custom Runner. Cancel is the default.</summary>
     private bool ConfirmRemoveRunner(Window owner)
     {
         var win = NewDialog("Remove", 440, 200);
@@ -622,10 +673,12 @@ public partial class MainWindow
         return confirmed;
     }
 
+    /// <summary>Saves what the pop-up shows; false (pop-up stays open) when something is missing.</summary>
     private bool SaveRunnerSettings(RunnerProfile profile)
     {
         if (IsNvidiaProfile(profile))
         {
+            // Locked until the game ran once (it creates the settings file): then there is nothing to save yet.
             if (NvSettingsBody.IsEnabled) NvSaveSettings_Click(this, new RoutedEventArgs());
             return true;
         }
@@ -643,12 +696,13 @@ public partial class MainWindow
         return true;
     }
 
+    // Check Update / Update ------------------------------------------------------------------------------------
 
     private async void OneClickCheck_Click(object sender, RoutedEventArgs e)
     {
         if (OneClickCnf is { } cr)
         {
-            if (!OpenCnfSection(cr)) return;
+            if (!OpenCnfSection(cr)) return;   // the CNF page checks for the update and shows the result there
             CnfCheck_Click(this, new RoutedEventArgs());
             return;
         }
@@ -719,6 +773,11 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// True, with a note under the buttons, while the runner's own page is busy (a download, a build or the game).
+    /// Quick Play calls the handlers of that page directly, so its buttons being greyed out there does not stop it:
+    /// without this, Build started a second build and Play stopped the game that was running.
+    /// </summary>
     private bool OneClickBusy(RunnerProfile p)
     {
         var busy = IsNvidiaProfile(p) ? _nvidiaBusy || _nvidiaRunning : Progress.IsIndeterminate || _launchCts != null;
@@ -727,6 +786,8 @@ public partial class MainWindow
         return busy;
     }
 
+    // Quick Play and --play must open the right page before using its buttons. Vodka is only in the
+    // runner list while its Larp Based card is shown. Never act on a fallback card.
     private bool ShowLaunchRunner(RunnerProfile profile)
     {
         if (IsVodka(profile))
@@ -750,16 +811,22 @@ public partial class MainWindow
         if (OneClickProfile is not { } p || IsNvidiaProfile(p)) return;
         if (OneClickBusy(p)) return;
         if (!ShowLaunchRunner(p)) return;
-        Install_Click(this, new RoutedEventArgs());
+        Install_Click(this, new RoutedEventArgs());   // Build with Review Before Build on, else download and build
     }
 
     private void OneClickPlay_Click(object sender, RoutedEventArgs e)
     {
+        if (OneClickCnf == CnfRunner.Gimzzy)
+        {
+            // Gimzzy keeps its own console choice and starts with play.cmd.
+            if (OpenCnfSection(CnfRunner.Gimzzy)) CnfPlay_Click(this, new RoutedEventArgs());
+            return;
+        }
         if (OneClickCnf != null)
         {
             if (_config.OneClickCnfConsole == "s") { PlayOneClickCnf(true); return; }
             if (_config.OneClickCnfConsole == "x") { PlayOneClickCnf(false); return; }
-            OneClickPlayMenu.IsOpen = !OneClickPlayMenu.IsOpen;
+            OneClickPlayMenu.IsOpen = !OneClickPlayMenu.IsOpen;   // First time: ask Series S / Series X
             return;
         }
         if (OneClickProfile is not { } p) return;
@@ -794,20 +861,32 @@ public partial class MainWindow
         PlayOneClickCnf(false);
     }
 
+    /// <summary>Starts Series S or Series X of the Quick Play CNF version, on the CNF page so its log is visible.</summary>
     private void PlayOneClickCnf(bool seriesS)
     {
         OneClickPlayMenu.IsOpen = false;
         if (OneClickCnf is not { } r) return;
         if (!OpenCnfSection(r)) return;
+        if (r == CnfRunner.Gimzzy)
+        {
+            WriteGimzzyChoice(console: seriesS ? 1 : 0, size: null);
+            CnfPlay_Click(this, new RoutedEventArgs());
+            return;
+        }
         if (seriesS) CnfPlayS_Click(this, new RoutedEventArgs());
         else CnfPlayX_Click(this, new RoutedEventArgs());
     }
 
-    private const double QuickPlayShiftDown = 34;
-    private const double QuickPlayFrame = 40;
+    private const double QuickPlayShiftDown = 34;   // 34 px down from centre
+    private const double QuickPlayFrame = 40;       // the splash's dark frame, in pixels of a 1920-wide picture
 
     private void QuickPlayImage_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyQuickPlayCrop();
 
+    /// <summary>
+    /// Centre-crops the picture like UniformToFill (equal space left/right and top/bottom), then shifts the
+    /// visible part so the picture sits QuickPlayShiftDown pixels lower. The crop is clamped to the picture,
+    /// so no empty band appears at the top.
+    /// </summary>
     private void ApplyQuickPlayCrop()
     {
         if (QuickPlayImage.Fill is not System.Windows.Media.ImageBrush brush || brush.ImageSource is not System.Windows.Media.Imaging.BitmapSource bmp)
@@ -815,16 +894,18 @@ public partial class MainWindow
         double w = QuickPlayImage.ActualWidth, h = QuickPlayImage.ActualHeight;
         if (w <= 0 || h <= 0) return;
 
+        // The splash has a dark frame of about 36 px (at 1920 wide) on every side: crop inside it so it never shows as a strip.
         double frame = QuickPlayFrame * bmp.PixelWidth / 1920.0;
         double imgW = bmp.PixelWidth - 2 * frame, imgH = bmp.PixelHeight - 2 * frame;
-        double scale = Math.Max(w / imgW, h / imgH);
-        double visW = w / scale, visH = h / scale;
+        double scale = Math.Max(w / imgW, h / imgH);          // UniformToFill scale, in DIPs per picture pixel
+        double visW = w / scale, visH = h / scale;             // the part of the picture that is visible
         double x = frame + (imgW - visW) / 2;
+        // Shift relative to a 1024x576 reference height so 1080p/4K/576p all frame identically
         double y = (imgH - visH) / 2 + bmp.PixelHeight * (QuickPlayShiftDown / 576.0);
         y = frame + Math.Clamp(y, 0, Math.Max(0, imgH - visH));
 
         brush.ViewboxUnits = System.Windows.Media.BrushMappingMode.RelativeToBoundingBox;
-        double fullW = bmp.PixelWidth, fullH = bmp.PixelHeight;
+        double fullW = bmp.PixelWidth, fullH = bmp.PixelHeight;   // the Viewbox is relative to the whole picture
         brush.Viewbox = new Rect(x / fullW, y / fullH, visW / fullW, visH / fullH);
         brush.Stretch = System.Windows.Media.Stretch.Fill;
     }

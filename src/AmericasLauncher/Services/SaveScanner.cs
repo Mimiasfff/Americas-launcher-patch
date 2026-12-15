@@ -7,6 +7,16 @@ using System.Text;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// Reads a saves folder (data\TITLE_ID\saves) and says how far its game is and when it was last saved.
+///
+/// The layout is saves\&lt;user&gt;\&lt;profile&gt;\&lt;container&gt;\v&lt;N&gt;\{0, 1, manifest}. The SARC0000 ... SARC0015
+/// containers are the save slots (SARC0015 is the autosave). File "1" of the newest v&lt;N&gt; is the 296-byte save header:
+///   offset 16: the time of the save, Unix seconds (64 bit)
+///   offset 24: story progress, a 32-bit fraction of the whole story (0xFFFC8600 at "The End of the Road")
+///   offset 36: the slot title, UTF-16, the last mission ("(Autosave) Dubious Provenance")
+/// Nothing is written: the scanner only reads.
+/// </summary>
 public static class SaveScanner
 {
     private const int HeaderSize = 296;
@@ -15,8 +25,15 @@ public static class SaveScanner
     private const int TitleOffset = 36;
     private static readonly DateTime MinSaneTime = new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-    public sealed record SaveSlot(string Container, int Version, string Title, DateTime SavedAtUtc, double Progress, bool IsAutosave);
+    /// <summary>One save slot: the header of the newest version of a SARC container.</summary>
+    public sealed record SaveSlot(string Container, int Version, string Title, DateTime SavedAtUtc, double Progress, bool IsAutosave)
+    {
+        // The same slot name can occur in several profiles. A new header is a new save in that slot.
+        [System.Text.Json.Serialization.JsonInclude]
+        internal string Identity { get; init; } = "";
+    }
 
+    /// <summary>What a saves folder holds. Progress is 0..1; null fields mean the folder has no save slot yet.</summary>
     public sealed record SaveSummary(
         IReadOnlyList<SaveSlot> Slots,
         DateTime? SavedAtUtc,
@@ -29,11 +46,12 @@ public static class SaveScanner
         public bool HasSaves => Slots.Count > 0;
     }
 
+    /// <summary>A quick sign of change: file count, total size and the newest write time. Cheap, no file is read.</summary>
     public readonly record struct Fingerprint(int Files, long Bytes, long NewestTicks);
 
-    public static SaveSummary Scan(string saves)
+    /// <summary>Reads every save slot of a saves folder. A folder without slots gives a summary with HasSaves false.</summary>
+    public static SaveSummary Scan(string saves, bool identifySlots = false)
     {
-        var slots = new List<SaveSlot>();
         int files = 0;
         long bytes = 0;
         var newest = DateTime.MinValue;
@@ -46,9 +64,16 @@ public static class SaveScanner
                 bytes += info.Length;
                 if (info.LastWriteTimeUtc > newest) newest = info.LastWriteTimeUtc;
             }
-            catch (IOException) {   }
+            catch (IOException) { /* written while scanned: counted at the next scan */ }
         }
 
+        return Summarize(ReadSlots(saves, identifySlots), files, bytes, newest);
+    }
+
+    // Launch and exit need the slot headers, not an inventory of every file.
+    internal static List<SaveSlot> ReadSlots(string saves, bool identifySlots = true)
+    {
+        var slots = new List<SaveSlot>();
         foreach (var container in Directory.EnumerateDirectories(saves, "SARC*", SearchOption.AllDirectories))
         {
             var (version, folder) = NewestVersion(container);
@@ -63,17 +88,21 @@ public static class SaveScanner
             catch (IOException) { continue; }
             catch (UnauthorizedAccessException) { continue; }
             var slot = ReadHeader(data, ContainerName(container), version, File.GetLastWriteTimeUtc(header));
+            if (slot != null && identifySlots)
+                slot = slot with { Identity = Path.GetRelativePath(saves, header) + "|" + Convert.ToHexString(SHA256.HashData(data)) };
             if (slot != null) slots.Add(slot);
         }
-        return Summarize(slots, files, bytes, newest);
+        return slots;
     }
 
+    /// <summary>Reads the save slots inside a backup zip ("saves/..." entries), the same way as a folder.</summary>
     public static SaveSummary ScanZip(string zipPath)
     {
         var slots = new List<SaveSlot>();
         int files = 0;
         long bytes = 0;
         var newest = DateTime.MinValue;
+        // Newest version of each container: key = the container path in the zip.
         var best = new Dictionary<string, (int Version, ZipArchiveEntry Entry)>(StringComparer.OrdinalIgnoreCase);
         using var zip = ZipFile.OpenRead(zipPath);
         foreach (var entry in zip.Entries)
@@ -84,6 +113,7 @@ public static class SaveScanner
             bytes += entry.Length;
             if (entry.LastWriteTime.UtcDateTime > newest) newest = entry.LastWriteTime.UtcDateTime;
             var parts = name.Split('/');
+            // .../SARCxxxx~hash/vN/1
             if (parts.Length < 3 || parts[^1] != "1") continue;
             var container = parts[^3];
             if (!container.StartsWith("SARC", StringComparison.OrdinalIgnoreCase)) continue;
@@ -102,6 +132,7 @@ public static class SaveScanner
         return Summarize(slots, files, bytes, newest);
     }
 
+    /// <summary>Parses one 296-byte save header. Null when the bytes are not a save header.</summary>
     public static SaveSlot? ReadHeader(byte[] data, string container, int version, DateTime fileTimeUtc)
     {
         if (data.Length != HeaderSize) return null;
@@ -109,6 +140,7 @@ public static class SaveScanner
         DateTime savedAt;
         try { savedAt = DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime; }
         catch (ArgumentOutOfRangeException) { savedAt = fileTimeUtc; }
+        // A time that cannot be right (before 2020 or more than a day ahead) falls back to the file's own time.
         if (savedAt < MinSaneTime || savedAt > DateTime.UtcNow.AddDays(1)) savedAt = fileTimeUtc;
 
         var progress = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(ProgressOffset)) / 4294967296.0;
@@ -124,10 +156,11 @@ public static class SaveScanner
             auto = true;
             break;
         }
-        if (container.EndsWith("15", StringComparison.Ordinal)) auto = true;
+        if (container.EndsWith("15", StringComparison.Ordinal)) auto = true;   // SARC0015 is the autosave slot
         return new SaveSlot(container, version, title, savedAt, progress, auto);
     }
 
+    /// <summary>A quick sign that a folder changed, without reading any file.</summary>
     public static Fingerprint Quick(string folder)
     {
         int files = 0;
@@ -146,6 +179,7 @@ public static class SaveScanner
         return new Fingerprint(files, bytes, newest);
     }
 
+    /// <summary>SHA-256 of the folder's content (relative paths and bytes), so an unchanged save is not backed up twice.</summary>
     public static string ContentHash(string folder)
     {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -164,6 +198,7 @@ public static class SaveScanner
         return Convert.ToHexString(sha.GetHashAndReset());
     }
 
+    /// <summary>The same hash as <see cref="ContentHash"/>, of the "saves/" files in a backup zip.</summary>
     public static string ZipContentHash(string zipPath)
     {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -185,6 +220,7 @@ public static class SaveScanner
         return Convert.ToHexString(sha.GetHashAndReset());
     }
 
+    /// <summary>"37.9%": the progress as a percentage, one decimal; 100% when the story is done.</summary>
     public static string FormatProgress(double progress) =>
         progress >= 0.9995 ? "100%" : (progress * 100).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "%";
 
@@ -227,6 +263,7 @@ public static class SaveScanner
         return name.Length > 1 && (name[0] == 'v' || name[0] == 'V') && int.TryParse(name.AsSpan(1), out version);
     }
 
+    /// <summary>"SARC0015~f3ad35e1a05a7da0" -> "SARC0015".</summary>
     private static string ContainerName(string path)
     {
         var name = Path.GetFileName(path.TrimEnd('/', '\\'));

@@ -4,6 +4,7 @@ using System.IO.Compression;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>Unpack a runner beside its destination. Existing installations can also contain player files.</summary>
 internal static class RunnerPackage
 {
     internal sealed class RecoveryException(string folder, Exception error)
@@ -19,6 +20,29 @@ internal static class RunnerPackage
         }
     }
 
+    /// <summary>
+    /// The folder a link points to, following links in every part of the path. For the runner folder the player chose:
+    /// linking it to another drive is their setup, so the files go where it leads. Links found inside it are still refused.
+    /// </summary>
+    internal static string ResolveLinks(string path, int depth = 0)
+    {
+        if (depth > 16) throw new IOException("Too many linked folders at " + path);
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var current = Path.GetPathRoot(full)!;
+        foreach (var part in full[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            var dir = new DirectoryInfo(current);
+            // A link to a volume with no drive letter has no usable path; the install check refuses it as before.
+            if (dir.LinkTarget is not { } link || link.StartsWith(@"\\?\Volume", StringComparison.OrdinalIgnoreCase)) continue;
+            var target = dir.ResolveLinkTarget(returnFinalTarget: true)
+                ?? throw new IOException("Cannot follow the linked folder: " + current);
+            current = ResolveLinks(target.FullName, depth + 1);
+        }
+        return current;
+    }
+
+    // Use the same spelling for wrapper detection, player-file protection and extraction.
     private static string EntryName(ZipArchiveEntry entry)
     {
         var name = entry.FullName.Replace('\\', '/');
@@ -31,6 +55,8 @@ internal static class RunnerPackage
         return string.Join('/', parts) + (parts.Length != 0 && name.EndsWith('/') ? "/" : "");
     }
 
+    // A release may have a wrapper and unrelated files alongside it. Prefer the shallowest
+    // root containing the runner. Two roots at that depth would make the choice ambiguous.
     private static string FindRoot(IEnumerable<string> names, string marker)
     {
         var roots = names.Where(n => n.Equals(marker, StringComparison.OrdinalIgnoreCase)
@@ -41,6 +67,7 @@ internal static class RunnerPackage
         return roots[0];
     }
 
+    // ZipArchive on .NET 8 does not check the checksum when reading a stored entry.
     private static readonly uint[] CrcTable = Enumerable.Range(0, 256).Select(value =>
     {
         uint crc = (uint)value;
@@ -112,7 +139,7 @@ internal static class RunnerPackage
             if (!keepBackup)
             {
                 try { Directory.Delete(work, recursive: true); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {   }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Only our staging folder remains. */ }
             }
         }
     }
@@ -165,7 +192,7 @@ internal static class RunnerPackage
             while (created.TryPop(out var dir))
             {
                 try { Directory.Delete(dir); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {   }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Leave a nonempty folder alone. */ }
             }
             if (failed) throw new RecoveryException(Path.GetDirectoryName(previous)!, error);
             throw;

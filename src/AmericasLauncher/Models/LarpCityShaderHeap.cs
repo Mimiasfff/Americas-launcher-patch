@@ -16,6 +16,8 @@ internal sealed record LarpCityShaderHeap(string? Profile, int? SizeMiB)
 
     public static LarpCityShaderHeap? Parse(string report)
     {
+        // A full path as the row label means the runner could not verify that
+        // changing the basename would update this profile. Only accept larp.exe.
         const string label = @"\A(?i:larp\.exe): ";
         const string application = @"(?:[^""\r\n]*[\\/])?(?i:larp\.exe)";
         const string inherited = @"not set \(the driver's 512 MiB\)";
@@ -25,6 +27,8 @@ internal sealed record LarpCityShaderHeap(string? Profile, int? SizeMiB)
         if (Regex.IsMatch(report, unassigned, RegexOptions.CultureInvariant))
             return new(null, null);
 
+        // 1.3.1 adds the matched application. Newer builds also report a
+        // separate disk cache limit in MiB, which is not the shader heap.
         const string profile = @"profile ""(?<name>[^""\r\n]+)""";
         const string matched = $"""(?:, matched application "{application}" \(lookup "{application}"\))?""";
         const string unit = @" MiB \(0x[0-9a-fA-F]+\)";

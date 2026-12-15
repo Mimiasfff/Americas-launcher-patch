@@ -10,6 +10,8 @@ internal static class GitInstallation
         command.Equals("git", StringComparison.OrdinalIgnoreCase) ||
         command.Equals("git.exe", StringComparison.OrdinalIgnoreCase);
 
+    // Use the same executable for the card, the dependency check and git operations. An installer
+    // can finish while the launcher is open, so don't cache a missing or removed installation.
     internal static Task<string?> FindAsync(CancellationToken ct) => Task.Run(
         () => Find(Environment.GetEnvironmentVariable("PATH"), InstallRoots()), ct);
 

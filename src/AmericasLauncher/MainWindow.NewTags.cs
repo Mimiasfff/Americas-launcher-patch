@@ -7,6 +7,11 @@ using AmericasLauncher.Models;
 
 namespace AmericasLauncher;
 
+/// <summary>
+/// "New" tags: each one shows until the player opens what it marks, then stays away. The tag on a section (Launch,
+/// Larp Based) stays while anything under it is still new. A badge in XAML is marked with Tag="new:key". To tag
+/// something as new again in a later release, give it a new key (for example "new:mods2").
+/// </summary>
 public partial class MainWindow
 {
     private const string NewTag = "new:";
@@ -17,13 +22,14 @@ public partial class MainWindow
         Collect(this);
         foreach (var (key, badge) in _newBadges)
         {
+            // A page without anything under it is opened by its own menu entry.
             if (key is "launch" or "larp") continue;
             DependencyObject? owner = badge;
             while (owner is not null and not ButtonBase) owner = LogicalTreeHelper.GetParent(owner);
             if (owner is RadioButton page)
             {
                 page.Click += (_, _) => Opened(key);
-                page.Checked += (_, _) => Opened(key);
+                page.Checked += (_, _) => Opened(key);   // a page opened from code
             }
         }
         RunnerBox.SelectionChanged += (_, _) => RunnerOpened();
@@ -44,8 +50,8 @@ public partial class MainWindow
 
     private bool IsStillNew(string key) => key switch
     {
-        "launch" => IsStillNew("larp") || _launchProfiles.Any(p => p.IsNew && !IsVodka(p)),
-        "larp" => IsStillNew("vodka") || IsStillNew("gimzzy"),
+        "launch" => IsStillNew("larp") || _launchProfiles.Any(p => p.IsNew && !IsVodka(p)),   // Vodka is counted under Larp Based
+        "larp" => IsStillNew("vodka") || IsStillNew("vodkardna") || IsStillNew("gimzzy"),
         _ => !_config.SeenNewTags.Contains(key),
     };
 
@@ -54,6 +60,7 @@ public partial class MainWindow
         foreach (var (key, badge) in _newBadges.ToArray())
         {
             if (IsStillNew(key)) continue;
+            // Removed, not hidden: the sidebar shows every child of an item again when it is expanded.
             (badge.Parent as Panel)?.Children.Remove(badge);
             _newBadges.Remove(key);
         }
@@ -67,13 +74,15 @@ public partial class MainWindow
         UpdateNewTags();
     }
 
+    /// <summary>A Larp Based version counts as opened once its details are on the screen.</summary>
     private void VersionOpened() => Dispatcher.BeginInvoke(() =>
     {
         if (CnfNavButton.IsChecked != true) return;
-        if (_vodkaOnCnf) Opened("vodka");
+        if (_vodkaOnCnf) Opened(_vodkaFamilyId == "vodka-rdna" ? "vodkardna" : "vodka");
         else if (_cnfExpanded && CnfActive == CnfRunner.Gimzzy) Opened("gimzzy");
     }, DispatcherPriority.Background);
 
+    /// <summary>A runner tagged "New" in the Launch list loses the tag once it is the one shown there.</summary>
     private void RunnerOpened()
     {
         if (LaunchNavButton.IsChecked != true) return;
@@ -95,6 +104,7 @@ public partial class MainWindow
         return null;
     }
 
+    /// <summary>Takes the tag off runners the player has already opened, before the list is filled.</summary>
     private void ForgetSeenRunnerTags(IEnumerable<RunnerProfile> runners)
     {
         foreach (var runner in runners)

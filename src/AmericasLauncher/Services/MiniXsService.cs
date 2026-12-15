@@ -10,10 +10,15 @@ using System.Threading.Tasks;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>
+/// MiniXS (github.com/Androtim/MiniXS): a standalone CLI, MiniXS.exe, kept in %LocalAppData%\minixs. Releases come from
+/// GitHub; each one ships MiniXS.exe and MiniXS.exe.sha256, and the download is checked against that hash.
+/// </summary>
 public static class MiniXsService
 {
     public const string Repo = "Androtim/MiniXS";
 
+    /// <summary>The runtime components MiniXS uses, with the names of the user's list. They come from Vodka's runtime script.</summary>
     public static readonly (string Key, string Label)[] Runtimes =
     {
         ("D3D12", "Direct3D Agility SDK (Mandatory)"),
@@ -25,10 +30,13 @@ public static class MiniXsService
         ("XeSS", "Intel XeSS SDK"),
     };
 
+    // The handler answers from GitHub's release pages when the API's request limit is used up.
     private static readonly HttpClient Http = new(new GitHubRateLimitHandler()) { Timeout = TimeSpan.FromMinutes(10) };
 
+    /// <summary>The folder MiniXS is kept in (a minixs folder inside it). Empty = %LocalAppData%. Set from Settings and Folders' Move folder.</summary>
     public static string BaseFolder { get; set; } = "";
 
+    /// <summary>A MiniXS folder the player already had; it wins over BaseFolder.</summary>
     public static string LinkedDir { get; set; } = "";
 
     public static string Dir => LinkedDir != "" ? LinkedDir : Path.Combine(
@@ -44,6 +52,7 @@ public static class MiniXsService
     public sealed class State
     {
         public string? Tag { get; set; }
+        /// <summary>"stable": Install Stable, checks stable releases only. "select": a version picked in Select Version, checks all releases.</summary>
         public string Channel { get; set; } = "stable";
         public string GameExe { get; set; } = "";
         public bool SeriesS { get; set; } = true;
@@ -83,6 +92,7 @@ public static class MiniXsService
         return list;
     }
 
+    /// <summary>Downloads MiniXS.exe of one release into the MiniXS folder, after its SHA-256 matches the release's .sha256.</summary>
     public static async Task InstallAsync(string tag, Action<string> status)
     {
         Directory.CreateDirectory(Dir);
@@ -109,6 +119,7 @@ public static class MiniXsService
         status($"MiniXS {tag} is in {Dir}.");
     }
 
+    /// <summary>The newest release to offer. Stable installs look at stable releases only; any other install looks at all of them.</summary>
     public static Release? FindUpdate(IEnumerable<Release> releases, string? installedTag, string channel)
     {
         if (string.IsNullOrEmpty(installedTag)) return null;
@@ -122,6 +133,7 @@ public static class MiniXsService
     public static Release? LatestStable(IEnumerable<Release> releases) =>
         releases.Where(r => !r.PreRelease).OrderByDescending(r => r.Tag, Comparer<string>.Create(CompareVersions)).FirstOrDefault();
 
+    /// <summary>Semantic version order: v2.1.0 is newer than v2.1.0-rc.5, and rc.5 is newer than rc.1.</summary>
     public static int CompareVersions(string a, string b)
     {
         var (coreA, preA) = SplitVersion(a);
@@ -163,9 +175,11 @@ public static class MiniXsService
         return string.CompareOrdinal(x, y);
     }
 
+    /// <summary>The arguments of Play: Series S adds --series-s; Series X leaves it out.</summary>
     public static string PlayArguments(string gameExe, bool seriesS) =>
         $"play \"{gameExe}\"{(seriesS ? " --series-s" : "")} --dlss quality --fps 60";
 
+    /// <summary>Creates the NVIDIA shader heap profile, in its own elevated console window (the shader heap is 2048 or 1024 MiB).</summary>
     public static void NvProfile(int megabytes)
     {
         var psi = new ProcessStartInfo("cmd.exe", $"/k \"\"{Exe}\" nv-profile --mb {megabytes} --exe MiniXS.exe\"")

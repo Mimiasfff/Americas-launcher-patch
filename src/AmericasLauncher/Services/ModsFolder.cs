@@ -5,6 +5,7 @@ namespace AmericasLauncher.Services;
 
 internal static class ModsFolder
 {
+    // All supported runners place mods immediately below their home folder.
     internal static bool IsDedicated(string path, IEnumerable<string> homes, IEnumerable<string?> protectedPaths)
     {
         if (!Path.IsPathFullyQualified(path)) return false;

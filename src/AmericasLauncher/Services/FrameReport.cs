@@ -8,6 +8,7 @@ using Microsoft.VisualBasic.FileIO;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>One process and its busiest swap chain. Present intervals are not display scanout times.</summary>
 internal sealed record FrameReport(
     int Intervals, double Seconds, double AverageFps, double? Low1Fps, double? Low01Fps,
     double MedianMs, double P95Ms, double P99Ms, double MaxMs,
@@ -26,6 +27,8 @@ internal sealed record FrameReport(
         return Read(reader, null, token);
     }
 
+    // Both PresentMon 1.x and 2.x can report MsBetweenPresents. CPU work, display
+    // duration and GPU busy time are different measurements and cannot substitute.
     internal static FrameReport Read(TextReader reader, int? expectedPid = null, CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
@@ -66,7 +69,7 @@ internal sealed record FrameReport(
                 if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var ms) ||
                     !double.IsFinite(ms) || ms < 0 || ms > 3_600_000)
                     throw new InvalidDataException();
-                if (ms == 0 && intervals.Count == 0) continue;
+                if (ms == 0 && intervals.Count == 0) continue; // The first present may lack a previous timestamp.
                 if (ms < 0.000001) throw new InvalidDataException();
                 intervals.Add(ms);
             }
@@ -91,6 +94,7 @@ internal sealed record FrameReport(
         intervals.Sort();
         double totalMs = intervals.Sum();
         double Percentile(int p) => intervals[(n * p + 99) / 100 - 1];
+        // A low is the rate over the slowest fraction, not a percentile of rounded FPS.
         double? Low(int denominator) => n < denominator ? null :
             1000 / intervals.TakeLast((n + denominator - 1) / denominator).Average();
 
@@ -100,6 +104,7 @@ internal sealed record FrameReport(
             intervals.Count(x => x > 500), chains, peaks);
     }
 
+    // Deliberately omit imported paths, process IDs, application names and free-form notes.
     internal static string Export(FrameReport? a, FrameReport? b) =>
         JsonSerializer.Serialize(new { Metric = "PresentMon.MsBetweenPresents", A = a, B = b },
             new JsonSerializerOptions { WriteIndented = true });

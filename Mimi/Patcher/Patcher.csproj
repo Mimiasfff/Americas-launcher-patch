@@ -4,7 +4,7 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>Mimi's Americas Launcher Patcher</AssemblyName>
-    <Version>1.2.0</Version>
+    <Version>1.0.4</Version>
     <RootNamespace>Mimi</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -12,6 +12,7 @@
     <ApplicationIcon>mimi.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="HtmlAgilityPack" Version="1.13.1" />
     <EmbeddedResource Include="obj/source.zip" LogicalName="source.zip"/>
     <EmbeddedResource Include="kitty.png" LogicalName="kitty.png"/>
     <EmbeddedResource Include="angel.png" LogicalName="angel.png"/>

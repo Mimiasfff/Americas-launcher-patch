@@ -12,6 +12,7 @@ using Microsoft.Win32;
 
 namespace AmericasLauncher;
 
+// Moving a runner's folders, and Vodka's separate folder for saves, cache and mods.
 public partial class MainWindow
 {
     private static string? PickFolder(string title, string current)
@@ -25,13 +26,15 @@ public partial class MainWindow
         return dlg.FolderName;
     }
 
-    private void MoveRunnerExe(string source, string exeName, Action<string> setFolder)
+    /// <summary>Moves one runner exe (darner.exe, victory.exe) to a folder the user picks. Other game files stay where they are.</summary>
+    private void MoveRunnerExe(string source, string exeName, Action<string, bool> setFolder)
     {
         if (string.IsNullOrWhiteSpace(source) || !Directory.Exists(source)) return;
         var target = PickFolder("Choose the new folder", source);
         if (target == null || string.Equals(target.TrimEnd('\\'), source.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
         var from = Path.Combine(source, exeName);
         var to = Path.Combine(target, exeName);
+        var moved = false;
         try
         {
             if (File.Exists(from))
@@ -42,6 +45,7 @@ public partial class MainWindow
                     return;
                 }
                 File.Move(from, to);
+                moved = true;
             }
         }
         catch (Exception ex)
@@ -49,22 +53,24 @@ public partial class MainWindow
             LocBox.Show("Could not move the file: " + ex.Message, "Folders", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
-        setFolder(target);
+        setFolder(target, moved);
         _configService.Save(_config);
         UpdateNvidiaState();
         UpdateReVIctoryState();
         RefreshLocationBars();
     }
 
+    /// <summary>Vodka's pipeline / shader cache: the cache folder inside the Vodka folder.</summary>
     private static string VodkaCacheDir() => Path.Combine(RunnerService.VodkaRootDirectory, "cache");
 
+    /// <summary>What the Vodka folder holds: the pipeline / shader cache, the data (saves) and the mods.</summary>
     private static readonly string[] VodkaFolderParts = { "cache", "data", "mods" };
 
     private bool _vodkaMoving;
 
     private bool CanChangeVodkaFolder()
     {
-        if (!_vodkaMoving && _launchCts == null && !Progress.IsIndeterminate && !_autoSaveBusy && !_wsBusy && !_mfgBusy) return true;
+        if (!_vodkaMoving && _launchCts == null && !Progress.IsIndeterminate && !_autoSaveBusy && !_saveBackupBusy && !_wsBusy) return true;
         LocBox.Show("Wait for the current operation or game to finish before changing the folder.", "Folders",
             MessageBoxButton.OK, MessageBoxImage.Information);
         return false;
@@ -108,9 +114,17 @@ public partial class MainWindow
         RefreshLocationBars();
     }
 
+    /// <summary>
+    /// Moves the Vodka folder's cache, data (saves) and mods to a folder the user picks and makes that folder the
+    /// Vodka folder; Vodka then starts from there (LARP_CACHE_DIR / LARP_DATA_DIR). The new folder may be on another
+    /// drive. The Vodka folder changes only when every part has arrived: after a failure the parts that had already
+    /// moved are put back. Installed Vodka stays where it is.
+    /// </summary>
     private async void MoveVodkaFolder()
     {
         if (!CanChangeVodkaFolder()) return;
+        // Full paths without a closing backslash, except a drive root: "D:\" stays, since "D:" would mean the
+        // current folder of drive D.
         static string Clean(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         string root, picked;
         List<string> parts;
@@ -118,7 +132,7 @@ public partial class MainWindow
         {
             root = Clean(RunnerService.VodkaRootDirectory);
             var chosen = PickFolder("Choose the new folder for Vodka's cache, saves and mods", root);
-            if (chosen == null) return;
+            if (chosen == null || !CanChangeVodkaFolder()) return;
             picked = Clean(chosen);
             if (string.Equals(picked, root, StringComparison.OrdinalIgnoreCase)) return;
             if (picked.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
@@ -127,6 +141,7 @@ public partial class MainWindow
                 return;
             }
             parts = VodkaFolderParts.Where(name => Directory.Exists(Path.Combine(root, name))).ToList();
+            // Nothing moves into a folder that already has files: a cache or saves of another install stay untouched.
             var taken = parts.FirstOrDefault(name =>
             {
                 var target = Path.Combine(picked, name);
@@ -144,6 +159,9 @@ public partial class MainWindow
             return;
         }
 
+        // Progress window: a percentage line and a bar that fills while the folders move (as for the CNF folder).
+        // It is modal and stays until the move has ended, so nothing else (a launch, closing the launcher) can
+        // start while the saves are half way.
         var label = Txt(Localizer.T("Preparing the move..."), 13, "Text.Heading");
         var bar = new ProgressBar { Minimum = 0, Maximum = 100, Height = 18, Margin = new Thickness(0, 4, 0, 0) };
         var win = NewDialog(Localizer.T("Move Vodka folder"), 460, 150);
@@ -158,13 +176,13 @@ public partial class MainWindow
         });
 
         string? error = null;
-        var leftovers = new List<string>();
-        var inNewPlace = new List<string>();
-        var keepThere = new HashSet<string>();
+        var leftovers = new List<string>();   // what the transfer reported about old folders it copied but could not fully remove
+        var inNewPlace = new List<string>();  // parts whose copy in the new place is complete
+        var keepThere = new HashSet<string>();   // of those, the ones whose old folder is still partly there
 
         async Task MoveAllAsync()
         {
-            await Task.Yield();
+            await Task.Yield();   // the window is on screen before the work starts
             string? current = null;
             try
             {
@@ -193,6 +211,9 @@ public partial class MainWindow
             catch (Exception ex)
             {
                 error = ex.Message;
+                // Half a move would leave the saves in one place and the cache in another: put back what had moved.
+                // A part whose old folder is still partly there is not put back: copying over that folder could
+                // fail on the same file and take the old folder with it. It stays in the new place and is named.
                 var stuck = inNewPlace.Where(keepThere.Contains).Select(name => Path.Combine(picked, name)).ToList();
                 foreach (var name in inNewPlace.Where(name => !keepThere.Contains(name)).Reverse())
                 {
@@ -243,6 +264,7 @@ public partial class MainWindow
             LocBox.Show("The Vodka folder was moved to: " + picked, "Folders", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
+    /// <summary>Moves everything in FoxHound's folder (its exe and files) to a folder the user picks.</summary>
     private void MoveFoxHoundFolder()
     {
         if (_foxBusy) return;

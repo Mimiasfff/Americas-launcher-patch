@@ -6,6 +6,8 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+// Release Notes and a newer launcher: the release the update check found is listed with the others, and its notes
+// (like any newer than the running version) start with a banner that updates to it.
 public partial class MainWindow
 {
     private bool _fetchingReleaseNotes;
@@ -15,11 +17,13 @@ public partial class MainWindow
 
     private bool CanUpdateTo(ReleaseNote note) => _latestUpdate != null && note.Version > RunningVersion;
 
+    /// <summary>Called when the update check has an answer.</summary>
     private void ShowAvailableRelease()
     {
         if (_latestUpdate is not { LatestVersion: { } tag } update
             || !Version.TryParse(tag.TrimStart('v', 'V'), out var version)) return;
         LoadReleaseNotes();
+        // The notes that came with this launcher stop at its own version: newer ones are what GitHub returned.
         if (_releaseNotes.All(n => n.Version != version))
         {
             _releaseNotes.Add(ParseReleaseNote("v" + tag.TrimStart('v', 'V'), version, update.ReleaseNotes ?? ""));
@@ -28,6 +32,7 @@ public partial class MainWindow
         FillReleaseList();
     }
 
+    /// <summary>A recent check is reused at startup without its details: they are read when the notes are opened.</summary>
     private async Task FetchAvailableReleaseAsync()
     {
         if (_fetchingReleaseNotes || _latestUpdate != null || TitleUpdateText.Visibility != Visibility.Visible) return;
@@ -69,6 +74,7 @@ public partial class MainWindow
             Margin = new Thickness(0, 2, 0, 0),
             TextWrapping = TextWrapping.Wrap
         });
+        // What the update is doing, as in Settings (shown once it was started).
         var status = new TextBlock
         {
             FontSize = (double)FindResource("Type.Small"),
@@ -105,7 +111,7 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock
             {
-                Text = "\uE896",
+                Text = "\uE896",   // download
                 FontFamily = (FontFamily)FindResource("Font.Icon"),
                 FontSize = 17,
                 Foreground = ThemeBrushes.Get("Tag.New.Text"),

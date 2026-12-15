@@ -22,7 +22,7 @@ sealed partial class Patcher
         Opened += (_, _) => _ = WatchUpdates();
         Closed += (_, _) => updateStop.Cancel();
 #else
-        updateButton.Bounds = new Rectangle(301, 95, 150, 26);
+        updateButton.Bounds = new Rectangle(382, 95, 144, 26);
         updateButton.Font = Face(13, true);
         Controls.Add(updateButton);
         tip.SetToolTip(updateButton, "Check GitHub for patcher updates");

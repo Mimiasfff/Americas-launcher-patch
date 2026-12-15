@@ -26,7 +26,7 @@
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="Exit" Style="{StaticResource FolderRowButton}" ToolTip="Mods"
                         AutomationProperties.Name="Mods" Click="Exit_Click" Margin="0,0,10,0"/>
-                <TextBlock Text="Portwatch Mods" Style="{StaticResource PageTitle}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="Heading" Text="Portwatch Mods" Style="{StaticResource PageTitle}" VerticalAlignment="Center"/>
                 <Border Style="{StaticResource CountPill}">
                     <TextBlock x:Name="Count" FlowDirection="LeftToRight" FontSize="{StaticResource Type.Small}"
                                FontWeight="SemiBold" Foreground="{DynamicResource Text.Secondary}"/>
@@ -38,6 +38,7 @@
                     <Button x:Name="Refresh" Content="Refresh" Tag="&#xE72C;" Style="{StaticResource CompactDockButton}" Click="Refresh_Click"/>
                 </StackPanel>
             </Border>
+            <!-- Progress replaces the toolbar without moving the results or covering the selected mod. -->
             <DockPanel x:Name="Busy" Grid.Column="1" Visibility="Collapsed" Margin="18,0,0,0" MaxWidth="420" HorizontalAlignment="Right">
                 <Button DockPanel.Dock="Right" x:Name="Cancel" Content="Cancel" Style="{StaticResource CompactSecondaryButton}"
                         Click="Cancel_Click" Margin="12,0,0,0"/>
@@ -62,7 +63,7 @@
                     <ColumnDefinition Width="0.64*"/>
                     <ColumnDefinition Width="0.64*"/>
                 </Grid.ColumnDefinitions>
-                <Grid>
+                <Grid x:Name="SearchPanel">
                     <TextBox x:Name="Search" Style="{StaticResource ModernTextBox}" Height="36" MaxLength="150"
                              AutomationProperties.Name="Search mods" Padding="32,0,8,0" VerticalContentAlignment="Center" TextChanged="Filters_Changed"/>
                     <TextBlock Text="&#xE721;" FontFamily="{DynamicResource Font.Icon}" IsHitTestVisible="False"
@@ -75,7 +76,7 @@
                 <ComboBox x:Name="Sort" Grid.Column="3" Style="{StaticResource Filter}" Margin="5,0,0,0"
                           AutomationProperties.Name="Sort" SelectionChanged="Filters_Changed"/>
             </Grid>
-            <DockPanel Grid.Row="1" Margin="0,10,0,14">
+            <DockPanel x:Name="RunnerFilters" Grid.Row="1" Margin="0,10,0,14">
                 <TextBlock Text="Runner" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 <ComboBox x:Name="Runner" IsEnabled="False" DisplayMemberPath="Label" Style="{StaticResource Filter}" Width="230"
                           AutomationProperties.Name="Runner" SelectionChanged="Runner_Changed"/>
@@ -94,12 +95,16 @@
                         <ListBox x:Name="Results" Style="{StaticResource SaveListStyle}"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True"
                                  VirtualizingPanel.ScrollUnit="Pixel" AutomationProperties.Name="Mods" SelectionChanged="Results_Changed">
+                            <!-- A virtualized row can retain its wider layout after scrolling and resizing.
+                                 Keep the like count inside the space left by the vertical scrollbar. -->
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem" BasedOn="{StaticResource SaveListItem}">
                                     <Setter Property="HorizontalAlignment" Value="Left"/>
                                     <Setter Property="Width" Value="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ScrollContentPresenter}}"/>
                                 </Style>
                             </ListBox.ItemContainerStyle>
+                            <!-- The default Windows ListBox turns white while disabled. Retain the themed
+                                 card and virtualized scrolling when a release is being checked. -->
                             <ListBox.Template>
                                 <ControlTemplate TargetType="ListBox">
                                     <ScrollViewer x:Name="Scroller" Background="Transparent" Focusable="False"
@@ -113,6 +118,15 @@
                                 <DataTemplate>
                                     <DockPanel Margin="2,3">
                                         <StackPanel DockPanel.Dock="Right" Margin="8,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <StackPanel.Style>
+                                                <Style TargetType="StackPanel">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Item.HasVotes}" Value="False">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </StackPanel.Style>
                                             <TextBlock Text="&#xEB51;" Foreground="{DynamicResource Text.Tertiary}" FontFamily="{DynamicResource Font.Icon}" VerticalAlignment="Center" FontSize="12"/>
                                             <TextBlock Text="{Binding Item.Likes}" Foreground="{DynamicResource Text.Secondary}" Margin="5,0,0,0" FontSize="12"/>
                                         </StackPanel>
@@ -156,7 +170,7 @@
                                 </WrapPanel>
                                 <Border Background="{DynamicResource Border.Divider}" Height="1" Margin="0,10,0,12"/>
                                 <TextBlock Text="Compatibility" Style="{StaticResource SubPageStepTitle}" TextWrapping="Wrap"/>
-                                <TextBlock Text="Positive reports / total reports" Style="{StaticResource Note}" Margin="0,4,0,8"/>
+                                <TextBlock x:Name="VoteLegend" Text="Positive reports / total reports" Style="{StaticResource Note}" Margin="0,4,0,8"/>
                                 <ItemsControl x:Name="Reports">
                                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>

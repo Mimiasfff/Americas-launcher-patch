@@ -3,8 +3,10 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher.Models;
 
+// F10 stores these in menu_style.ini. Unlike the title's settings.ini, that file has no choice annotations.
 internal static class LarpCitySettings
 {
+    // series-s.cmd passes an explicit console. series-x.cmd delegates to the saved F10 console.
     internal static void SelectLaunchConsole(string menuFile, bool seriesS)
     {
         var wanted = seriesS ? "series-s" : "series-x";
@@ -44,6 +46,7 @@ internal static class LarpCitySettings
     internal static bool IsControlSwitch(string key) => key is "invert_y" or "wheel_invert" or "keyboard_driving"
         or "vehicle_auto_center" or "flight_mouse" or "lmb_melee" or "enabled";
 
+    // Do not infer a switch or a key binding from an unknown setting whose example happens to be 0 or 1.
     internal static bool HasBindingExample(string value) => value.Split(',', StringSplitOptions.TrimEntries).All(token =>
         token.Length == 1 && char.IsAsciiLetter(token[0]) || token.ToUpperInvariant() is
         "UP" or "DOWN" or "LEFT" or "RIGHT" or "NONE" or "SPACE" or "SHIFT" or "CTRL" or "ALT" or "TAB"

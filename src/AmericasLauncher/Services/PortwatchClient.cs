@@ -19,17 +19,35 @@ internal sealed record PortwatchAsset(string Repo, string Tag, string Name, long
 internal sealed class PortwatchClient
 {
     private const int MaxBytes = 128 * 1024 * 1024;
+    // The outer handler answers a release check from GitHub's release pages when the API's request limit is used up.
     private static readonly HttpClient Shared = new(new GitHubRateLimitHandler(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }));
     private readonly HttpClient _http;
     internal PortwatchClient(HttpClient? http = null) => _http = http ?? Shared;
 
     internal async Task<PortwatchCatalog> FetchAsync(CancellationToken token)
     {
-        var file = CatalogFeedAsync("https://portwatch-vi.xyz/data/mods.json", token);
-        var live = CatalogFeedAsync("https://portwatch-vi.xyz/api/lab/mods", token);
-        await Task.WhenAll(file, live).ConfigureAwait(false);
+        var listings = ModCatalog.LoadAsync(token);
+        var reports = ReportsAsync(token);
+        await Task.WhenAll(listings, reports).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        return Parse(await file, await live);
+        return FromListings(await listings, await reports);
+    }
+
+    private async Task<PortwatchCatalog?> ReportsAsync(CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var file = CatalogFeedAsync("https://portwatch-vi.xyz/data/mods.json", timeout.Token);
+            var live = CatalogFeedAsync("https://portwatch-vi.xyz/api/lab/mods", timeout.Token);
+            await Task.WhenAll(file, live).ConfigureAwait(false);
+            return Parse(await file, await live);
+        }
+        catch (Exception e) when (!token.IsCancellationRequested && e is InvalidDataException or OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     private async Task<JsonElement> CatalogFeedAsync(string url, CancellationToken token)
@@ -38,7 +56,7 @@ internal sealed class PortwatchClient
         catch (Exception ex) when (!token.IsCancellationRequested &&
             ex is HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException)
         {
-            return default;
+            return default; // Either feed can stand on its own during an outage.
         }
     }
 
@@ -61,6 +79,7 @@ internal sealed class PortwatchClient
         return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
     }
 
+    // Only the creator's stable GitHub release can supply a package. Never follow a URL from a mod description.
     internal async Task<IReadOnlyList<PortwatchAsset>> ReleasesAsync(PortwatchMod mod, CancellationToken token)
     {
         if (!mod.CanCheckRelease || !Repository.IsMatch(mod.Repo)) return [];

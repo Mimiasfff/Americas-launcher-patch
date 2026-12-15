@@ -11,10 +11,17 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+/// <summary>
+/// Auto Mod Installer (Mods page): Menyoo DX12. Install asks which runner it is for, downloads the newest release and
+/// runs its Install-Menyoo.cmd for that runner's game exe folder, in its own console window (so its questions can be
+/// answered). A log window shows the launcher's log with that console's output, and closes when the console closes.
+/// Update, Delete and Allow Co-Op run the Update-Menyoo.cmd, Uninstall-Menyoo.cmd and Install-Menyoo.cmd -AllowCoopFirewall.
+/// </summary>
 public partial class MainWindow
 {
     private bool _menyooBusy;
 
+    /// <summary>A runner the mod can be installed into: its game exe (in ExeDir) is what the installer looks for.</summary>
     private sealed record MenyooRunner(string Name, Func<string?> ExeDir, string ExeName);
 
     private List<MenyooRunner> MenyooRunners() =>
@@ -29,6 +36,7 @@ public partial class MainWindow
         new("ReVIctory", () => _config.ReVIctoryFolder, "victory.exe"),
     ];
 
+    /// <summary>Runners where the given file is present in the runner's folder (the exe folder).</summary>
     private List<(MenyooRunner Runner, string Dir)> MenyooWhere(Func<MenyooRunner, string, bool> usable)
     {
         var found = new List<(MenyooRunner, string)>();
@@ -41,9 +49,13 @@ public partial class MainWindow
         return found;
     }
 
-    private (MenyooRunner Runner, string Dir)? MenyooAskRunner(string title, Func<MenyooRunner, string, bool> usable, string noneText)
+    /// <summary>Asks which runner to use. Null when cancelled or when no runner qualifies (the user is told why).</summary>
+    private (MenyooRunner Runner, string Dir)? MenyooAskRunner(string title, Func<MenyooRunner, string, bool> usable, string noneText) =>
+        AskRunnerFromRows(title, "Which runner is Menyoo for?", MenyooWhere(usable), noneText);
+
+    private (MenyooRunner Runner, string Dir)? AskRunnerFromRows(string title, string prompt,
+        List<(MenyooRunner Runner, string Dir)> rows, string noneText)
     {
-        var rows = MenyooWhere(usable);
         if (rows.Count == 0)
         {
             LocBox.Show(noneText, title, MessageBoxButton.OK, MessageBoxImage.Information);
@@ -68,13 +80,17 @@ public partial class MainWindow
             if (idx >= 0) chosen = rows[idx];
             win.Close();
         };
-        var body = new List<UIElement> { Txt("Which runner is Menyoo for?", 14, "Text.Heading") };
+        var body = new List<UIElement> { Txt(prompt, 14, "Text.Heading") };
         body.AddRange(radios);
         win.Content = DialogLayout(body, ok, cancel);
         win.ShowDialog();
         return chosen;
     }
 
+    /// <summary>
+    /// Install: one window with two columns. Left: the runner. Right: the installer's 1 / 2 / 3 mode (Trainer, Online
+    /// Co-Op, Both). Null when cancelled or when no runner has its game exe.
+    /// </summary>
     private (MenyooRunner Runner, string Dir, string Mode)? MenyooAskInstall()
     {
         const string title = "Install Menyoo DX12";
@@ -105,7 +121,7 @@ public partial class MainWindow
         {
             Content = m.Item2,
             GroupName = "MenyooMode",
-            IsChecked = i == 2,
+            IsChecked = i == 2,   // Both: the installer's own default
             Margin = new Thickness(0, 0, 0, 8),
             FontSize = 13,
             Foreground = ThemeBrushes.Get("Text.Primary")
@@ -151,6 +167,10 @@ public partial class MainWindow
 
     private static string MenyooQuote(string s) => "'" + s.Replace("'", "''") + "'";
 
+    /// <summary>
+    /// Runs a cmd file of the mod in its own console window (visible, so its questions can be answered). The console's
+    /// output is written to a transcript, which the log window follows. The log window closes when the console closes.
+    /// </summary>
     private void MenyooRun(string folder, string script, string[] scriptArgs, string title, string status)
     {
         Directory.CreateDirectory(MenyooService.LogDir);
@@ -207,22 +227,25 @@ public partial class MainWindow
                 var text = header + sr.ReadToEnd();
                 if (box.Text != text) { box.Text = text; box.ScrollToEnd(); }
             }
-            catch (IOException) { box.Text = header; }
+            catch (IOException) { box.Text = header; }   // the transcript is created a moment after the console starts
         }
 
+        // Closing the window doesn't end the job: the console keeps running, so keep watching it until it exits.
+        var closed = false;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         timer.Tick += (_, _) =>
         {
-            Refresh();
+            if (!closed) Refresh();
             if (!proc.HasExited) return;
             timer.Stop();
+            if (closed) { MenyooFinished(proc); return; }
             Refresh();
             box.AppendText($"\r\n[Launcher] The Menyoo window was closed (exit code {SafeExitCode(proc)}).\r\n");
             box.ScrollToEnd();
             MenyooFinished(proc);
             win.Close();
         };
-        win.Closed += (_, _) => timer.Stop();
+        win.Closed += (_, _) => closed = true;
         Refresh();
         timer.Start();
         win.Show();
@@ -286,7 +309,7 @@ public partial class MainWindow
             LocBox.Show("Could not download Menyoo DX12: " + ex.Message, "Menyoo DX12", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
-        _menyooBusy = false;
+        _menyooBusy = false;   // MenyooRun sets it again while the console runs
         MenyooRun(scriptDir, "Install-Menyoo.cmd", new[] { "-GameDir", dir, "-Mode", mode },
             $"Install Menyoo DX12 {release.Tag} ({mode}) for {runner.Name} ({dir})", "Running the Menyoo installer...");
     }
@@ -317,6 +340,7 @@ public partial class MainWindow
             $"Delete Menyoo DX12 from {runner.Name} ({dir})", "Running the Menyoo uninstaller...");
     }
 
+    /// <summary>Allow Co-Op: the installer's own firewall step, the same as choosing 5 in its menu.</summary>
     private async void MenyooCoop_Click(object sender, RoutedEventArgs e)
     {
         if (_menyooBusy) return;

@@ -10,6 +10,10 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+// Controller navigation: D-pad / left stick moves focus, A clicks the focused control,
+// B returns focus to the sidebar, LB/RB switch between sidebar pages.
+// The same works inside the launcher's dialogs (see the dialog section below).
+// Paused while neither the window nor one of its dialogs is active, a game is running, or the setting is off.
 public partial class MainWindow
 {
     private GamepadService? _gamepad;
@@ -28,10 +32,11 @@ public partial class MainWindow
         Closed += (_, _) => _gamepad?.Dispose();
     }
 
+    // In visual order, top to bottom.
     private IEnumerable<RadioButton> NavButtons() => new[]
     {
         HomeNavButton, ReleaseNotesNavButton, LaunchNavButton, CnfNavButton, NvidiaNavButton,
-        SaveNavButton, SaveBackupNavButton, ModsNavButton, PortStatusNavButton, SettingsNavButton,
+        SaveNavButton, ModsNavButton, PortStatusNavButton, SettingsNavButton,
     };
 
     private void MoveControllerFocus(GamepadService.Nav nav)
@@ -49,6 +54,8 @@ public partial class MainWindow
             return;
         }
 
+        // The sidebar is a radio group. WPF's focus traversal skips the other radio buttons of a group, so Up and Down
+        // step through the menu items by their position in the list instead.
         if (focused is RadioButton focusedNav && NavButtons().Contains(focusedNav) && nav is GamepadService.Nav.Up or GamepadService.Nav.Down)
         {
             var items = NavButtons().Where(b => b.IsEnabled && b.IsVisible).ToList();
@@ -60,6 +67,7 @@ public partial class MainWindow
             return;
         }
 
+        // Left/Right and the content follow the visual order of the focusable items.
         var direction = nav is GamepadService.Nav.Up or GamepadService.Nav.Left
             ? FocusNavigationDirection.Previous
             : FocusNavigationDirection.Next;
@@ -82,6 +90,8 @@ public partial class MainWindow
 
     private static void ClickControl(ButtonBase button)
     {
+        // A raw ClickEvent bypasses ButtonBase.OnClick, so toggle state and ICommand execution are skipped.
+        // Use the control automation pattern to invoke the same action as a real click.
         var peer = UIElementAutomationPeer.CreatePeerForElement(button);
         if (peer?.GetPattern(PatternInterface.Toggle) is IToggleProvider toggle)
             toggle.Toggle();
@@ -91,6 +101,7 @@ public partial class MainWindow
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
     }
 
+    // Start plays Quick Play, the same as pressing its Play button (only when that button is shown and enabled).
     private void ControllerStart()
     {
         if (OneClickPlayButton is not { IsEnabled: true, IsVisible: true }) return;
@@ -120,12 +131,16 @@ public partial class MainWindow
         if (items.Count == 0) return;
         var current = items.FindIndex(b => b.IsChecked == true);
         var next = items[(Math.Max(current, 0) + step + items.Count) % items.Count];
-        next.IsChecked = true;
+        next.IsChecked = true;   // Nav_Checked loads the page
         next.Focus();
         ShowControllerFocus();
     }
 
+    // ---- Dialogs owned by the main window (NewDialog and the like) ----------------------------------------------
+    // The D-pad moves through the dialog's focusable controls, A activates the focused one, B cancels or closes
+    // the dialog, LB/RB switch the tabs of a tab strip. An open ComboBox list takes Up/Down, A picks, B closes it.
 
+    /// <summary>The active window when it is a dialog owned (directly or through another dialog) by this window.</summary>
     private Window? ActiveControllerDialog()
     {
         if (IsActive) return null;
@@ -144,6 +159,7 @@ public partial class MainWindow
         var focused = Keyboard.FocusedElement as DependencyObject;
         if (OpenComboOf(focused) is not null)
         {
+            // Same as the arrow keys: move the highlight in the list; A picks it.
             if (focused is UIElement item && nav is GamepadService.Nav.Up or GamepadService.Nav.Down)
                 SendKey(item, nav == GamepadService.Nav.Up ? Key.Up : Key.Down);
             return;
@@ -153,6 +169,7 @@ public partial class MainWindow
             FocusFirstInDialog(dialog);
             return;
         }
+        // A tab strip lets only its selected tab take focus, so Left/Right step through the tabs instead.
         if (focused is TabItem tab && nav is GamepadService.Nav.Left or GamepadService.Nav.Right
             && ItemsControl.ItemsControlFromItemContainer(tab) is TabControl tabs)
         {
@@ -171,6 +188,7 @@ public partial class MainWindow
         var focused = Keyboard.FocusedElement as DependencyObject;
         if (OpenComboOf(focused) is { } open)
         {
+            // Enter picks the highlighted item and closes the list, as with the keyboard.
             if (focused is UIElement item) SendKey(item, Key.Enter);
             open.IsDropDownOpen = false;
             open.Focus();
@@ -182,7 +200,7 @@ public partial class MainWindow
             case Window:
                 FocusFirstInDialog(dialog);
                 break;
-            case ButtonBase { IsEnabled: true, IsVisible: true } button:
+            case ButtonBase { IsEnabled: true, IsVisible: true } button:   // Button, CheckBox, ToggleButton, Expander header
                 ClickControl(button);
                 break;
             case TabItem { IsEnabled: true } tab:
@@ -190,7 +208,7 @@ public partial class MainWindow
                 break;
             default:
                 if (ComboOf(focused) is { IsEnabled: true } combo) combo.IsDropDownOpen = true;
-                break;
+                break;   // a TextBox keeps its focus
         }
     }
 
@@ -198,7 +216,7 @@ public partial class MainWindow
     {
         if (OpenComboOf(Keyboard.FocusedElement as DependencyObject) is { } open)
         {
-            open.IsDropDownOpen = false;
+            open.IsDropDownOpen = false;   // keeps the old selection, like Esc
             open.Focus();
             ShowControllerFocus();
             return;
@@ -250,6 +268,7 @@ public partial class MainWindow
         if (Keyboard.FocusedElement is FrameworkElement element) element.BringIntoView();
     }
 
+    /// <summary>The ComboBox a focused element belongs to: the box itself, an item of its list, or its edit box.</summary>
     private static ComboBox? ComboOf(DependencyObject? element) => element switch
     {
         ComboBox combo => combo,
@@ -261,10 +280,20 @@ public partial class MainWindow
     private static ComboBox? OpenComboOf(DependencyObject? element) =>
         ComboOf(element) is { IsDropDownOpen: true } combo ? combo : null;
 
+    /// <summary>
+    /// WPF draws a control's focus ring (FocusVisualStyle) only after keyboard input, so a controller move would leave
+    /// Buttons and ComboBoxes unmarked. Draw the theme's ring on them until they lose focus. Controls that mark focus
+    /// in their own template (CheckBox, TabItem, TextBox) need nothing.
+    /// </summary>
+    private static bool IsThemedFocusVisual(Style style) =>
+        style == Application.Current.TryFindResource("ModernFocusVisual")
+        || style == Application.Current.TryFindResource("RunnerCardFocusVisual")
+        || style == Application.Current.TryFindResource("NavSubFocusVisual");
+
     private static void ShowControllerFocus()
     {
         if (Keyboard.FocusedElement is not FrameworkElement element || element.FocusVisualStyle is not { } style
-            || style != Application.Current.TryFindResource("ModernFocusVisual")
+            || !IsThemedFocusVisual(style)
             || AdornerLayer.GetAdornerLayer(element) is not { } layer
             || layer.GetAdorners(element)?.OfType<ControllerFocusAdorner>().Any() == true)
             return;
@@ -305,6 +334,7 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Sends a key press to the element, so a control handles it as if it came from the keyboard.</summary>
     private static void SendKey(UIElement target, Key key)
     {
         if (PresentationSource.FromVisual(target) is not { } source) return;
@@ -324,7 +354,7 @@ public partial class MainWindow
 
     private void ControllerNav_Changed(object sender, RoutedEventArgs e)
     {
-        if (_config is null) return;
+        if (_config is null) return;   // the XAML sets IsChecked before the config is loaded
         var enabled = ControllerNavToggle.IsChecked == true;
         if (_config.EnableControllerNavigation == enabled) return;
         _config.EnableControllerNavigation = enabled;

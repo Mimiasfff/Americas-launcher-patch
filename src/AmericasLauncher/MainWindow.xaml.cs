@@ -23,36 +23,49 @@ public partial class MainWindow : Window
     private readonly PortStatusService _portStatus = new();
     private readonly AppConfig _config;
     private readonly List<RunnerProfile> _profiles;
-    private readonly List<RunnerProfile> _launchProfiles = new();
+    private readonly List<RunnerProfile> _launchProfiles = new();   // the runners on the Launch list, in display order (see RebuildLaunchList)
     private bool _portLoadedOnce;
     private string? _latestReleaseUrl;
-    private LauncherUpdateResult? _latestUpdate;
+    private LauncherUpdateResult? _latestUpdate;   // the newer release, when one was found
 
     private Process? _runningProcess;
     private Task<bool>? _gitAvailability;
     private bool _reportedMissingGit;
 
+    // Non-null from the moment Launch is clicked  until the game has exited or was stopped.
     private CancellationTokenSource? _launchCts;
     private RunnerProfile? _launchProfile;
+    /// <summary>An Install, Build or Update Source of the Launch page is running.</summary>
     private bool _runnerBusy;
+    /// <summary>Stop Game was clicked and the launch has not ended yet.</summary>
     private bool _stopRequested;
 
     public MainWindow()
     {
         InitializeComponent();
+        _runners.ConfirmReplaceLocalChanges = AskReplaceLocalChanges;
         WireProgressSweep();
 
+        // 1600x900 by default, but never larger than the usable area of a smaller screen.
         Width = Math.Min(1600, SystemParameters.WorkArea.Width);
         Height = Math.Min(900, SystemParameters.WorkArea.Height);
         BuildNvOtherSettings();
 
+        // The version always comes from the assembly (csproj / release tag), never from hard-coded text.
         var version = LauncherUpdateService.CurrentVersionString;
         Title = "Americas Launcher";
         TitleBarText.Text = Title;
         SidebarVersionText.Text = $"v{version}";
         LauncherUpdateStatusText.Text = $"Current version: v{version}";
 
+        // A fresh install has no config file yet. An existing install already has one, so it skips the welcome setup.
+        var freshInstall = !File.Exists(Paths.ConfigFile) && !File.Exists(Paths.ConfigFile + ".bak");
         _config = _configService.Load();
+        if (_config.WelcomeSetupDone == null)
+        {
+            _config.WelcomeSetupDone = !freshInstall;
+            _configService.Save(_config);
+        }
         MiniXsService.BaseFolder = _config.MiniXsFolder;
         MiniXsService.LinkedDir = _config.MiniXsLinkedDir;
         foreach (var (id, exe) in _config.LinkedRunners) RunnerService.Linked[id] = exe;
@@ -73,9 +86,10 @@ public partial class MainWindow : Window
             var (box, _) = CustomUi(id);
             if (box != null) box.Text = url;
         }
-        _launchStore = LaunchOptionsStore.Load();
+        _launchStore = LaunchOptionsStore.Load();   // never throws; an unreadable file is set aside
         if (_launchStore.LoadProblem != null) Log("[!] " + _launchStore.LoadProblem);
 
+        // Darner, FoxHound and ReVIctory are release downloads with a card on the Launch list (MainWindow.RunnerList.cs); only Darner has a page too.
         foreach (var custom in _profiles.Where(p => p.IsCustom)) _defaultCustomNames[custom.Id] = custom.Name;
         ApplyCustomRunnerNames();
         RunnerService.CustomRunnersRoot = _config.CustomRunnersDir;
@@ -83,24 +97,33 @@ public partial class MainWindow : Window
         RunnerService.VodkaRoot = _config.VodkaRoot;
 
         MigrateAddedCustomRunners();
-        RebuildLaunchList();
+        RebuildLaunchList();   // fills the Launch list and selects the saved runner
         GameFolderBox.Text = _config.GameFolder;
         GameExeBox.Text = _config.GameExe;
-        AutoUpdateToggle.IsChecked = _config.AutoUpdate;
+        AutoUpdateToggle.IsEnabled = false;
         LimitStartupChecksToggle.IsChecked = _config.LimitStartupChecks;
         DiscordRpcToggle.IsChecked = _config.DiscordRpcEnabled;
 
+        // Restore the saved launcher language and colour theme.
         _languageInit = true;
         Localizer.SetLanguage(_config.Language);
         LanguageBox.SelectedValue = Localizer.Language;
         _languageInit = false;
 
+        _themeInit = true;
+        ThemeService.Apply(_config.Theme);
+        ThemeService.ApplyWindowTheme(this);
+        ThemeBox.SelectedValue = ThemeService.Mode;
+        _themeInit = false;
+        ThemeService.ThemeChanged += OnThemeChanged;
+
+        // Interface size: a 4K TV at 300% Windows scaling has less room than the default window needs.
         UiScaleSlider.Value = Math.Clamp(_config.UiScale, 50, 100);
         StartMaximizedToggle.IsChecked = _config.StartMaximized;
         ApplyUiScale(UiScaleSlider.Value);
         Loaded += (_, _) => ClampWindowToScreen();
         Localizer.Apply(this);
-        AutoUpdateToggle.Content = _config.AutoUpdate ? "Auto Update: ON" : "Auto Update: OFF";
+        AutoUpdateToggle.Content = "Managed by Mimi’s patcher";
         DiscordRpcToggle.Content = _config.DiscordRpcEnabled ? "Discord RPC · GTA VI: ON" : "Discord RPC · GTA VI: OFF";
         DiscordRpcService.SetEnabled(_config.DiscordRpcEnabled);
         ReviewBeforeBuildToggle.IsChecked = _config.ReviewBeforeBuild;
@@ -118,11 +141,13 @@ public partial class MainWindow : Window
         EnsureLogTimer();
 
 
-        Loaded += (_, _) => { LoadReleaseNotes(); UpdateOneClickState(); Localizer.ApplyAll(); };
-        ReadCommandLine();
-        Loaded += async (_, _) => await AutoCheckUpdateAsync();
+        Loaded += (_, _) => { LoadReleaseNotes(); UpdateOneClickState(); Localizer.ApplyAll(); };   // the launcher opens on Home
+        ReadCommandLine();   // --play <runner> from a shortcut (MainWindow.CommandLine.cs)
+        CheckLauncherUpdateButton.IsEnabled = false;
+        LauncherUpdateStatusText.Text = "Use Mimi’s patcher for launcher updates.";
 
         Loaded += async (_, _) => await CheckAllRunnersHealthAsync();
+        Loaded += (_, _) => StartWelcomeIntroIfPending();   // MainWindow.Welcome.cs
         Loaded += async (_, _) => await FindGameOnFirstStartAsync();
         Loaded += (_, _) => UpdateTitleSection(HomeNavButton);
         Loaded += (_, _) => UpdatePlayTimeViews();
@@ -131,6 +156,7 @@ public partial class MainWindow : Window
 
         InitNewTags();
 
+        // Attached after the initial selection so it does not fire during setup.
         RunnerBox.PreviewMouseLeftButtonDown += RunnerBox_CardClicked;
         RunnerBox.SelectionChanged += async (_, _) =>
         {
@@ -142,14 +168,15 @@ public partial class MainWindow : Window
             await OnRunnerSelectionChangedAsync();
         };
         Loaded += async (_, _) => await RefreshVersionAsync();
+        Loaded += (_, _) => StartGameDetection();
         Closing += (_, _) => FlushLaunchOptionsSave();
-        Closing += (_, _) => PlayTimeCheckpoint();
-        Closed += (_, _) => StopPlayTracking();
+        Closing += (_, _) => PlayTimeCheckpoint();   // a runner still running: its time so far is kept
+        Closed += (_, _) => { ThemeService.ThemeChanged -= OnThemeChanged; StopPlayTracking(); };
         StateChanged += (_, _) => UpdateWindowCaption();
         if (_config.StartMaximized)
         {
             WindowState = WindowState.Maximized;
-            UpdateWindowCaption();
+            UpdateWindowCaption();  // the window may not have a handle yet
         }
     }
 
@@ -177,6 +204,7 @@ public partial class MainWindow : Window
 
     private RunnerProfile? Selected => RunnerBox.SelectedItem as RunnerProfile;
 
+    // Queue both logs so runner output can be received independently of UI rendering.
     private readonly ConcurrentQueue<string> _logQueue = new();
     private readonly ConcurrentQueue<string> _nvidiaLogQueue = new();
     private DispatcherTimer? _logTimer;
@@ -189,6 +217,7 @@ public partial class MainWindow : Window
         _logTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(50) };
         _logTimer.Tick += (_, _) =>
         {
+            // 20 passes a second while output arrives, 4 while the launcher is quiet.
             var idle = _logQueue.IsEmpty && _nvidiaLogQueue.IsEmpty && _reviLogQueue.IsEmpty && _cnfLogQueue.IsEmpty;
             var rate = TimeSpan.FromMilliseconds(idle ? 250 : 50);
             if (_logTimer!.Interval != rate) _logTimer.Interval = rate;
@@ -201,33 +230,30 @@ public partial class MainWindow : Window
         Closed += (_, _) => { _logTimer!.Stop(); DiscordRpcService.Shutdown(); };
     }
 
-    private static void FlushLog(ConcurrentQueue<string> queue, AnsiLogBox log)
+    private void FlushLog(ConcurrentQueue<string> queue, AnsiLogBox log)
     {
         if (queue.IsEmpty) return;
         var lines = new List<string>();
         while (lines.Count < 80 && queue.TryDequeue(out var line))
             lines.Add(line);
         log.AppendLines(lines);
+        MirrorSessionLog(log, lines);
     }
 
     private int _refreshCounter;
 
-    private void SetStatus(string text, Brush color)
+    private void SetStatus(string text, string brushKey)
     {
+        // The words stay neutral; the state's colour goes to the dot.
         StatusText.Text = text;
-        StatusText.Foreground = ThemeBrushes.Get("Text.Heading");
-        StatusDot.Fill = color;
+        StatusText.SetResourceReference(TextBlock.ForegroundProperty, "Text.Heading");
+        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, brushKey);
         StatusDot.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private string? GamePathProblem() => GamePaths.Problem(_config.GameFolder, _config.GameExe);
+    internal string? GamePathProblem() => GamePaths.Problem(_config.GameFolder, _config.GameExe);
 
-    private void GamePath_Changed(object sender, RoutedEventArgs e)
-    {
-        if (sender is not TextBox box) return;
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => box.ScrollToHorizontalOffset(double.MaxValue));
-    }
-
+    // Two long paths often share a prefix. Show the file name and keep the full path available on hover.
     private void UpdateMissingPathsBanner()
     {
         if (MissingPathsBanner == null || GamePathHint == null) return;
@@ -241,14 +267,20 @@ public partial class MainWindow : Window
         UpdateMissingPathsBanner();
         UpdateGameSetupIndicators();
         SettingsNavButton.IsChecked = true;
+        ShowSettingsCategory(GameSetupCard);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => GameSetupCard.BringIntoView());
     }
 
+    /// <summary>
+    /// A runner install needs the game folder and exe. Without them nothing is installed:
+    /// a styled dialog names what is missing and offers Settings (the status line
+    /// and the red banner say it too, but those are easy to miss from another page).
+    /// </summary>
     private bool RequireGamePaths()
     {
         if (GamePathProblem() is not { } msg) return true;
         UpdateMissingPathsBanner();
-        SetStatus(msg, ThemeBrushes.Get("Status.Danger"));
+        SetStatus(msg, "Status.Danger");
         var win = NewDialog("Settings", 500, 210);
         var open = new Button { Content = "Open Settings", Style = (Style)FindResource("PatriotBlueButton"), Padding = new Thickness(22, 8, 22, 8), IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
         var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("SecondaryButton"), Padding = new Thickness(18, 8, 18, 8), IsCancel = true };
@@ -259,6 +291,7 @@ public partial class MainWindow : Window
         return false;
     }
 
+    // "both": a runner's recommended settings that name no graphics card (Vodka). "off" would skip them.
     private string SelectedGpu => "both";
 
     private static readonly string[] CustomIds = { "custom", "custom2", "custom3" };
@@ -274,6 +307,8 @@ public partial class MainWindow : Window
             "custom3" => _config.CustomRunner3GitUrl,
             _ => _config.CustomRunnerGitUrl
         };
+        // A repository in runners.json also counts as configured when there
+        // is no Settings override. Keep the box and the Launch card in sync.
         return !string.IsNullOrWhiteSpace(configured) ? configured
             : _profiles?.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase))?.GitUrl ?? "";
     }
@@ -325,11 +360,14 @@ public partial class MainWindow : Window
             status.Text = string.IsNullOrWhiteSpace(url)
                 ? "Cleared. This Custom Runner's buttons are disabled until a GitHub URL is set."
                 : $"Saved: {url}";
-            status.Foreground = string.IsNullOrWhiteSpace(url) ? ThemeBrushes.Get("Status.WarningVivid") : ThemeBrushes.Get("Status.SuccessVivid");
+            status.SetResourceReference(TextBlock.ForegroundProperty, string.IsNullOrWhiteSpace(url) ? "Status.WarningVivid" : "Status.SuccessVivid");
         }
 
         UpdateRunnerLegendAndButtons(Selected);
 
+        // The health check (git ls-remote) that colours the card and gates its buttons only runs at
+        // startup or after Update Source / Build / Delete. Without this, a slot saved after an earlier
+        // failed check (e.g. the URL was empty before) stays red forever, even though it now builds fine.
         if (custom != null) _ = CheckAllRunnersHealthAsync();
         if (custom != null && Selected == custom) _ = RefreshVersionAsync();
         return true;
@@ -365,6 +403,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {
+                // A stale or malformed saved path should not prevent the folder picker from opening.
             }
         }
 
@@ -476,15 +515,19 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>A command-line override takes priority over the saved console for each Vodka runner.</summary>
     private string ConsoleModeFor(RunnerProfile profile) =>
-        CommandLineConsoleFor(profile) ?? (IsVodka(profile) ? (_config.ConsoleMode.GetValueOrDefault("vodka") == "x" ? "x" : "s") : "off");
+        CommandLineConsoleFor(profile) ?? (IsVodka(profile) ? (_config.ConsoleMode.GetValueOrDefault(VodkaKey(profile)) == "x" ? "x" : "s") : "off");
 
+    /// <summary>Shows the current page after the title, e.g. "Americas Launcher - CNF".</summary>
     private RadioButton? _titleNav;
 
     private void UpdateTitleSection(RadioButton? nav)
     {
         if (nav == null || TitleSectionText == null) return;
         _titleNav = nav;
+        // A nav item is a bare TextBlock or a panel (icon, label, badge). A label with a badge beside it sits in an inner
+        // StackPanel; the icon outside it is not the name. Sub-pages also hold a monogram for the collapsed rail.
         var row = nav.Content as Panel;
         var names = row?.Children.OfType<StackPanel>().FirstOrDefault() ?? row;
         var label = nav.Content is TextBlock only
@@ -500,12 +543,15 @@ public partial class MainWindow : Window
         SettingsUpdateDot.Visibility = v;
     }
 
+    // ---- Darner page ----------------------------------------------------------------------------
 
     private static bool IsNvidiaProfile(RunnerProfile p) => string.Equals(p.Id, "nvidia", StringComparison.OrdinalIgnoreCase);
 
     private const string NvidiaSite = "https://git.gtahub.st";
     private const string NvidiaRepo = "TrustNo1/Darner";
 
+    // Install old always lists these three versions first, even offline. Their links are fixed here, the launcher does
+    // not read link.txt. Newest first.
     private static readonly (string Tag, string Url)[] NvidiaBundledVersions =
     {
         ("v2026.12.02.03-test", "https://fluxerusercontent.com/attachments/1577726860270252033/1577946068081967106/darner.v2026.12.02.03-test.exe?ex=6b12684b&is=6b1116cb&hm=75a25f5bbe40b3c149227a6da0a6f65ba9b86e64341d61d67762530418d35949"),
@@ -513,12 +559,19 @@ public partial class MainWindow : Window
         ("v2026.12.02.01", "https://fluxerusercontent.com/attachments/1577726860270252033/1577736132261576705/darner.exe?ex=6b11a4c6&is=6b105346&hm=9b58ddccadfeb75327e40f28155650c1e674093461dfc9018423ca5d6406398f"),
     };
 
+    /// <summary>Downloads: a large zip or exe on a slow connection needs minutes.</summary>
     private static readonly System.Net.Http.HttpClient NvidiaHttp = CreateHttp(TimeSpan.FromMinutes(15));
 
+    /// <summary>
+    /// Release and API checks: a small JSON answer. A server that stops answering fails within seconds instead of
+    /// leaving "Checking for updates..." and its disabled buttons on screen for the downloads' 15 minutes.
+    /// </summary>
     private static readonly System.Net.Http.HttpClient ApiHttp = CreateHttp(TimeSpan.FromSeconds(20));
 
     private static System.Net.Http.HttpClient CreateHttp(TimeSpan timeout)
     {
+        // When the GitHub API's request limit is used up, the handler answers a release check from GitHub's release
+        // pages, and turns any other request into an error that says so.
         var client = new System.Net.Http.HttpClient(new GitHubRateLimitHandler()) { Timeout = timeout };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("AmericasLauncher");
         return client;
@@ -530,7 +583,7 @@ public partial class MainWindow : Window
 
     private bool _nvidiaBusy;
     private bool _nvidiaRunning;
-    private bool _preloadOnce;
+    private bool _preloadOnce;   // the Preload shaders button: for the next launch only
     private CancellationTokenSource? _nvidiaCts;
     private Action<string>? _nvidiaSend;
 
@@ -540,19 +593,23 @@ public partial class MainWindow : Window
         var installed = NvidiaInstalled;
         if (!_nvidiaBusy)
             NvidiaStatusText.Text = installed
-                ? $"Installed: {NvidiaExe}" + (string.IsNullOrEmpty(_config.NvidiaTag) ? "" : $" (release {_config.NvidiaTag})")
+                ? (string.IsNullOrEmpty(_config.NvidiaTag) ? "Installed" : $"Installed: release {_config.NvidiaTag}")
                 : "Not installed yet. Click Install.";
         NvidiaInstallButton.IsEnabled = !_nvidiaBusy && !_nvidiaRunning;
         NvidiaCheckButton.IsEnabled = !_nvidiaBusy && installed;
         NvidiaFramegenButton.IsEnabled = !_nvidiaBusy && !_nvidiaRunning && installed;
         NvidiaStopButton.IsEnabled = _nvidiaRunning;
         NvidiaPreloadButton.IsEnabled = !_nvidiaBusy && !_nvidiaRunning && installed;
+        NvidiaUninstallButton.Visibility = installed && OwnsRunnerExecutable(NvidiaExe, _config.LauncherInstalledDarnerExe)
+            ? Visibility.Visible : Visibility.Collapsed;
+        NvidiaUninstallButton.IsEnabled = !_nvidiaBusy && !_nvidiaRunning;
         SetPagePill(NvidiaPill, NvidiaPillDot, NvidiaLineDot, _nvidiaRunning, _nvidiaBusy, installed);
-        SyncPageRunnerStates();
+        SyncPageRunnerStates();   // its card and panel on the Launch page
     }
 
     private void NvidiaLog(string msg) => _nvidiaLogQueue.Enqueue(msg);
 
+    /// <summary>Reads a JSON answer of the Darner releases API (on the release host).</summary>
     private static async Task<System.Text.Json.JsonElement> GetNvidiaApiAsync(string path)
     {
         using var resp = await ApiHttp.GetAsync($"{NvidiaSite}/api/v1/repos/{NvidiaRepo}/{path}");
@@ -561,6 +618,7 @@ public partial class MainWindow : Window
         return doc.RootElement.Clone();
     }
 
+    /// <summary>The download link of a release's darner.exe ("" when the release has none).</summary>
     private static string DarnerAssetUrl(System.Text.Json.JsonElement release)
     {
         if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != System.Text.Json.JsonValueKind.Array) return "";
@@ -576,6 +634,7 @@ public partial class MainWindow : Window
         return fallback;
     }
 
+    /// <summary>Install last / Check for updates: the newest release on the release host and its darner.exe.</summary>
     private static async Task<(string Tag, string Url)> GetLatestNvidiaAsync()
     {
         var release = await GetNvidiaApiAsync("releases/latest");
@@ -586,6 +645,10 @@ public partial class MainWindow : Window
         return (tag, url);
     }
 
+    /// <summary>
+    /// Install old: the three bundled versions first, then every other release with a darner.exe on the release host.
+    /// If the release host cannot be read, the bundled versions are still returned, with the reason in <paramref name="warning"/>.
+    /// </summary>
     private static async Task<(List<(string Tag, string Url)> Versions, string? Warning)> GetNvidiaLinksAsync()
     {
         var list = new List<(string Tag, string Url)>(NvidiaBundledVersions);
@@ -618,6 +681,7 @@ public partial class MainWindow : Window
 
     private void NvidiaGear_Click(object sender, RoutedEventArgs e) => NvidiaGearMenu.IsOpen = true;
 
+    /// <summary>Gear > Delete darner.exe in folder: removes the darner.exe of the folder chosen at Install.</summary>
     private void NvidiaDeleteExe_Click(object sender, RoutedEventArgs e)
     {
         NvidiaGearMenu.IsOpen = false;
@@ -632,12 +696,14 @@ public partial class MainWindow : Window
             LocBox.Show("There is no darner.exe to delete yet. Install the runner first.", "Darner", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        if (!StorageIdle() || !ConfirmRemoval("Delete only darner.exe? Other files are kept.", exe)
+        if (RefusePlayerCopy(exe, "Darner") || !StorageIdle()
+            || !ConfirmRemoval("Delete only darner.exe? Other files are kept.", exe)
             || !StorageIdle() || exe != NvidiaExe || !CanDeleteRunnerExe(exe)) return;
         try
         {
             File.Delete(exe);
             _config.NvidiaTag = "";
+            _config.LauncherInstalledDarnerExe = "";
             _configService.Save(_config);
         }
         catch (Exception ex)
@@ -647,6 +713,7 @@ public partial class MainWindow : Window
         UpdateNvidiaState();
     }
 
+    /// <summary>Gear > Uninstall Darner: keep player files by default.</summary>
     private void NvidiaDeleteAll_Click(object sender, RoutedEventArgs e)
     {
         NvidiaGearMenu.IsOpen = false;
@@ -664,12 +731,15 @@ public partial class MainWindow : Window
         }
         try
         {
-            if (!ConfirmRunnerRemoval("Darner", exe, localDarner, out var preserve) || exe != NvidiaExe) return;
+            bool MayDelete() => exe.Length == 0 || !IsPlayerRunnerPath(exe);
+            if (RefusePlayerCopy(exe, "Darner") || !ConfirmRunnerRemoval("Darner", exe, localDarner, out var preserve)
+                || exe != NvidiaExe || !MayDelete()) return;
             if (exe != "" && File.Exists(exe)) File.Delete(exe);
             if (preserve && Directory.Exists(localDarner)) DeleteKeepingSavesAndMods(localDarner);
             else RunnerService.DeleteDirectorySafe(localDarner);
             _config.NvidiaTag = "";
             _config.NvidiaFolder = "";
+            _config.LauncherInstalledDarnerExe = "";
             if (!preserve) _config.AutoSaveInstalled.Remove(AutoSaveDarner);
             _configService.Save(_config);
             RebuildAutoSaveList();
@@ -701,10 +771,12 @@ public partial class MainWindow : Window
             !string.IsNullOrWhiteSpace(path) && full.Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>Downloads darner.exe into a folder the user picks. No tag = the newest release; else that release's file.</summary>
     private async Task NvidiaInstallAsync(string? releaseTag, string? downloadUrl)
     {
         if (_nvidiaBusy || _nvidiaRunning) return;
 
+        // Asked only the first time: later updates reuse the folder darner.exe was saved in.
         string folder;
         if (!string.IsNullOrWhiteSpace(_config.NvidiaFolder) && Directory.Exists(_config.NvidiaFolder))
         {
@@ -727,7 +799,7 @@ public partial class MainWindow : Window
         }
 
         var target = Path.Combine(folder, "darner.exe");
-        var previous = (_config.NvidiaFolder, _config.NvidiaTag);
+        var previous = (_config.NvidiaFolder, _config.NvidiaTag, _config.LauncherInstalledDarnerExe);
         string? failure = null;
         _nvidiaBusy = true;
         UpdateNvidiaState();
@@ -741,25 +813,27 @@ public partial class MainWindow : Window
             string exeUrl;
             if (releaseTag == null)
             {
+                // Install last: the tag and the download link come from link.txt.
                 var latest = await GetLatestNvidiaAsync();
                 tag = latest.Tag;
                 exeUrl = latest.Url;
             }
             else
             {
+                // Install old: only the darner.exe file of the chosen release (never a zip).
                 exeUrl = downloadUrl ?? $"{NvidiaSite}/{NvidiaRepo}/releases/download/{tag}/darner.exe";
             }
             var lastShown = DateTime.MinValue;
             await RunnerExecutable.InstallAsync(NvidiaHttp, exeUrl, target,
-                () => previous == (_config.NvidiaFolder, _config.NvidiaTag)
+                () => previous == (_config.NvidiaFolder, _config.NvidiaTag, _config.LauncherInstalledDarnerExe)
                     && !_nvidiaRunning && IsRunnerDestination(target),
                 () =>
                 {
-                    (_config.NvidiaFolder, _config.NvidiaTag) = (folder, tag);
+                    (_config.NvidiaFolder, _config.NvidiaTag, _config.LauncherInstalledDarnerExe) = (folder, tag, target);
                     try { _configService.SaveOrThrow(_config); }
                     catch
                     {
-                        (_config.NvidiaFolder, _config.NvidiaTag) = previous;
+                        (_config.NvidiaFolder, _config.NvidiaTag, _config.LauncherInstalledDarnerExe) = previous;
                         throw;
                     }
                 },
@@ -786,6 +860,10 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Gear > Check manually added exe: uses a darner.exe the user put in place, as if it had been downloaded.
+    /// Its release is found by its SHA-256 among all releases (asset digest or a hash in the release notes); when no
+    /// release has that hash, the version is "unknown".</summary>
+    /// <summary>Gear > Change folder: sets the folder darner.exe is kept in. Nothing is downloaded or moved.</summary>
     private void NvidiaChangeFolder_Click(object sender, RoutedEventArgs e)
     {
         NvidiaGearMenu.IsOpen = false;
@@ -803,6 +881,8 @@ public partial class MainWindow : Window
         if (dlg.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dlg.FolderName)) return;
 
         _config.NvidiaFolder = dlg.FolderName;
+        if (File.Exists(NvidiaExe) && !OwnsRunnerExecutable(NvidiaExe, _config.LauncherInstalledDarnerExe))
+            RememberPlayerRunnerFolder(dlg.FolderName);
         _configService.Save(_config);
         if (!File.Exists(NvidiaExe))
             LocBox.Show("No darner.exe is in that folder yet. Click Install to download it there.", "Darner", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -860,6 +940,8 @@ public partial class MainWindow : Window
         }
 
         _config.NvidiaFolder = Path.GetDirectoryName(path)!;
+        RememberPlayerRunnerFolder(_config.NvidiaFolder);
+        _config.LauncherInstalledDarnerExe = "";
         _config.NvidiaTag = tag;
         _configService.Save(_config);
         if (!File.Exists(Path.Combine(_config.NvidiaFolder, "game_scarlett_master.exe")))
@@ -868,6 +950,10 @@ public partial class MainWindow : Window
         UpdateNvidiaState();
     }
 
+    /// <summary>
+    /// The release tag whose darner.exe has this SHA-256: from the asset's digest ("sha256:&lt;hex&gt;") or a hash in the
+    /// release notes. Reads every page of the releases. Null when no release has it.
+    /// </summary>
     private static async Task<string?> FindNvidiaReleaseByHashAsync(string sha256)
     {
         for (var page = 1; page <= 50; page++)
@@ -921,17 +1007,18 @@ public partial class MainWindow : Window
 
     private async void NvidiaFramegen_Click(object sender, RoutedEventArgs e)
     {
-        if (!NvidiaInstalled || _nvidiaRunning) return;
+        if (!NvidiaInstalled || _nvidiaRunning || BlockedByRunningGame()) return;
+        if (!BeginSharedPlay("nvidia", "Darner")) return;
         var exe = NvidiaExe;
         var cts = new CancellationTokenSource();
         _nvidiaCts = cts;
         _nvidiaRunning = true;
         UpdateNvidiaState();
-        DiscordRpcService.GameStarted();
         PlayTimeStart("nvidia", "Darner");
         NvidiaLog($"> {exe}");
         HideRunProblem();
         var diagnosis = new RunDiagnosis(Path.Combine(Path.GetDirectoryName(exe)!, "game_scarlett_master.exe"));
+        // "Preload shaders" is for this start only.
         var preload = _preloadOnce;
         _preloadOnce = false;
         if (preload)
@@ -944,6 +1031,7 @@ public partial class MainWindow : Window
                 exe, "", Path.GetDirectoryName(exe), line => { NvidiaLog(line); diagnosis.Watch(line); },
                 send => { _nvidiaSend = send; },
                 cts.Token,
+                // Current Darner uses DARNER_PRELOAD. Keep the older name for Install old.
                 preload ? new Dictionary<string, string?> { ["DARNER_PRELOAD"] = "1", ["VICTORY_PRELOAD"] = "1" } : null);
             NvidiaLog($"darner.exe exited with code {code}.");
             ShowRunProblem(diagnosis.Finish(code), NvidiaLog);
@@ -963,9 +1051,8 @@ public partial class MainWindow : Window
             cts.Dispose();
             _nvidiaRunning = false;
             UpdateNvidiaState();
-            DiscordRpcService.GameEnded();
             if (PlayTimeStop("nvidia") is { } played) NvidiaLog(played);
-            LoadNvidiaSettings();
+            LoadNvidiaSettings();   // the first run creates the settings file
         }
     }
 
@@ -989,13 +1076,19 @@ public partial class MainWindow : Window
         else NvidiaLog("(darner.exe is not running, so nothing received this.)");
     }
 
+    // ---- Darner: DLSS settings (the game's own settings file) -----------------------------------
 
+    /// <summary>The Series S scene size each DLSS mode saves as (DLAA's 1080 is not supported on Series S; it is shown disabled).</summary>
     private static readonly (string Size, string Mode)[] NvSeriesSModes =
         { ("720", "quality"), ("626", "balanced"), ("540", "performance"), ("360", "ultraperformance") };
 
     private bool _nvLoading;
     private bool _nvDirty;
 
+    /// <summary>
+    /// The file the game's F1 menu saves to, found the way darner.exe finds it: DARNER_MENU_FILE,
+    /// else DARNER_HOME (or the older VICTORY_HOME), else %LOCALAPPDATA%\darner.
+    /// </summary>
     private static string NvSettingsPath()
     {
         string? Env(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : null;
@@ -1008,12 +1101,14 @@ public partial class MainWindow : Window
     private string _nvFileStamp = "";
     private DispatcherTimer? _nvWatchTimer;
 
+    /// <summary>Changes when the settings file is created or saved by the game (or by anything else).</summary>
     private static string NvSettingsStamp()
     {
         var path = NvSettingsPath();
         return File.Exists(path) ? path + "|" + File.GetLastWriteTimeUtc(path).Ticks : "";
     }
 
+    /// <summary>While the Nvidia page is open, reloads the settings whenever the file appears or changes.</summary>
     private void NvWatchSettingsFile()
     {
         if (_nvWatchTimer != null) return;
@@ -1026,6 +1121,7 @@ public partial class MainWindow : Window
         _nvWatchTimer.Start();
     }
 
+    /// <summary>KEY=value lines of the file (the last one of a key wins); a missing file is empty.</summary>
     private static Dictionary<string, string> NvReadSettings()
     {
         var d = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -1041,7 +1137,7 @@ public partial class MainWindow : Window
                 if (key.StartsWith("DARNER_", StringComparison.Ordinal)) d[key] = line[(i + 1)..].Trim();
             }
         }
-        catch {   }
+        catch { /* unreadable: the defaults are shown */ }
         return d;
     }
 
@@ -1062,11 +1158,13 @@ public partial class MainWindow : Window
     private static string NvSizeForMode(string mode) =>
         NvSeriesSModes.FirstOrDefault(m => m.Mode == mode).Size ?? "720";
 
+    /// <summary>Shows what the settings file holds (the game's own defaults for what it does not hold).</summary>
     private void LoadNvidiaSettings()
     {
         if (NvDlssBox == null) return;
         NvWatchSettingsFile();
         _nvFileStamp = NvSettingsStamp();
+        // The file is created by the game's first run: without it the settings stay locked.
         var exists = File.Exists(NvSettingsPath());
         NvSettingsBody.IsEnabled = exists;
         NvSettingsLockText.Visibility = exists ? Visibility.Collapsed : Visibility.Visible;
@@ -1082,14 +1180,14 @@ public partial class MainWindow : Window
             NvSelectTag(NvDlssBox, dlss, "quality");
             NvSelectTag(NvXInputBox, dlss, "quality");
             var fg = Get("DARNER_MENU_FRAMEGEN", "0");
-            NvSelectTag(NvFramegenBox, fg == "1" ? "2" : fg, "0");
+            NvSelectTag(NvFramegenBox, fg == "1" ? "2" : fg, "0");   // "1" is from an older file: 2x
             NvSelectTag(NvFgTypeBox, Get("DARNER_MENU_FG_TYPE", "auto"), "auto");
             NvSelectTag(NvFpsBox, Get("DARNER_MENU_FPS", "1000"), "1000");
             NvSelectTag(NvReflexBox, Get("DARNER_REFLEX", ""), "");
             NvSelectTag(NvConsoleBox, Get("DARNER_MENU_CONSOLE", "series-x"), "series-x");
             NvSelectTag(NvXResBox, Get("DARNER_MENU_RES", "1440"), "1440");
             NvSelectTag(NvAspectBox, Get("DARNER_ASPECT", ""), "");
-            NvSelectTag(NvSResBox, dlss, "quality");
+            NvSelectTag(NvSResBox, dlss, "quality");   // Series S input is the DLSS mode too
             NvSelectTag(NvSOutBox, Get("DARNER_MENU_S_OUT", ""), "");
             NvSelectTag(NvModelBox, Get("DARNER_DLSS_PRESET", ""), "");
             NvSelectTag(NvTexQualityBox, Get("DARNER_TEXTURE_QUALITY", "full"), "full");
@@ -1109,29 +1207,30 @@ public partial class MainWindow : Window
 
     private void NvSettingsExpander_Expanded(object sender, RoutedEventArgs e) => LoadNvidiaSettings();
 
+    /// <summary>The default mouse and keyboard keys (bindings.ini); the game's F1 > KEY BINDINGS changes them.</summary>
     private void NvKeybinds_Click(object sender, RoutedEventArgs e)
     {
         new KeybindsWindow(Path.GetDirectoryName(NvSettingsPath()) ?? "") { Owner = this }.ShowDialog();
     }
 
+    // ---- Darner: "Other settings" (the rest of the game's F1 menu) ---------------------------------
 
     private readonly Dictionary<string, FrameworkElement> _nvOtherControls = new();
 
+    /// <summary>Builds the controls of every F1 menu setting that has no control of its own above.</summary>
     private void BuildNvOtherSettings()
     {
-        var gray = ThemeBrushes.Get("Text.Muted");
         foreach (var group in NvOtherSettings.All.GroupBy(d => d.Group))
         {
-            NvOtherPanel.Children.Add(new System.Windows.Controls.TextBlock
+            NvOtherPanel.Children.Add(ThemeBrushes.Bind(new System.Windows.Controls.TextBlock
             {
                 Text = group.Key,
                 FontSize = 13,
                 FontWeight = FontWeights.Bold,
-                Foreground = ThemeBrushes.Get("Text.Primary"),
                 Margin = new Thickness(0, 8, 0, 8)
-            });
+            }, System.Windows.Controls.TextBlock.ForegroundProperty, "Text.Primary"));
             var wrap = new System.Windows.Controls.WrapPanel();
-            foreach (var def in group) wrap.Children.Add(BuildNvOtherRow(def, gray));
+            foreach (var def in group) wrap.Children.Add(BuildNvOtherRow(def));
             NvOtherPanel.Children.Add(wrap);
         }
     }
@@ -1140,7 +1239,7 @@ public partial class MainWindow : Window
         !def.IsText && def.Values.Length == 2 &&
         def.Values.Any(v => v.Label == "On") && def.Values.Any(v => v.Label == "Off");
 
-    private FrameworkElement BuildNvOtherRow(NvOtherSetting def, Brush labelBrush)
+    private FrameworkElement BuildNvOtherRow(NvOtherSetting def)
     {
         if (NvIsSwitch(def))
         {
@@ -1159,16 +1258,15 @@ public partial class MainWindow : Window
         }
 
         var panel = new System.Windows.Controls.StackPanel { Margin = new Thickness(0, 0, 24, 12), Width = 270 };
-        panel.Children.Add(new System.Windows.Controls.TextBlock
+        panel.Children.Add(ThemeBrushes.Bind(new System.Windows.Controls.TextBlock
         {
             Text = def.Label.ToUpperInvariant(),
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = labelBrush,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 4),
             ToolTip = def.Hint
-        });
+        }, System.Windows.Controls.TextBlock.ForegroundProperty, "Text.Muted"));
 
         if (def.IsText)
         {
@@ -1198,12 +1296,14 @@ public partial class MainWindow : Window
         return panel;
     }
 
+    /// <summary>Shows what the settings file holds for the other settings (the game's own default for what it does not hold).</summary>
     private void LoadNvOther(Dictionary<string, string> file)
     {
         foreach (var def in NvOtherSettings.All)
         {
             if (!_nvOtherControls.TryGetValue(def.Key, out var control)) continue;
             var value = file.TryGetValue(def.Key, out var v) ? v : def.Default;
+            // The game's own reading: water light is on unless "0"; an empty shadow lift is 0.
             if (def.Key == "DARNER_WATER_LIGHT" && value != "0") value = "";
             if (def.Key == "DARNER_SHADOW_LIFT" && value == "") value = "0";
 
@@ -1222,6 +1322,7 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>The key / value / game-default triples of the other settings, for the settings file.</summary>
     private IEnumerable<(string Key, string Value, string Default)> NvOtherWanted()
     {
         foreach (var def in NvOtherSettings.All)
@@ -1256,16 +1357,17 @@ public partial class MainWindow : Window
         if (!_nvLoading && IsLoaded) _nvDirty = true;
     }
 
+    /// <summary>On Series S the picture size and the DLSS mode are one setting: DLSS sets the size, the size sets DLSS.</summary>
     private void NvDlss_Changed(object sender, RoutedEventArgs e)
     {
         UpdateUpscaleInfo();
-        if (_nvLoading || !IsLoaded) return;
+        if (_nvLoading || !IsLoaded) return;   // (also skips the events of InitializeComponent)
         _nvDirty = true;
         var dlss = NvSelectedTag(NvDlssBox);
         _nvLoading = true;
         try
         {
-            NvSelectTag(NvXInputBox, dlss, "quality");
+            NvSelectTag(NvXInputBox, dlss, "quality");   // Series X input follows the DLSS mode
             if (NvSelectedTag(NvConsoleBox) == "series-s")
                 NvSelectTag(NvSResBox, dlss, "quality");
         }
@@ -1273,6 +1375,7 @@ public partial class MainWindow : Window
         UpdateUpscaleInfo();
     }
 
+    /// <summary>Series X input: picking it sets the DLSS mode, as the Series S picture does.</summary>
     private void NvXInput_Changed(object sender, RoutedEventArgs e)
     {
         if (_nvLoading || !IsLoaded) return;
@@ -1284,10 +1387,11 @@ public partial class MainWindow : Window
         UpdateUpscaleInfo();
     }
 
+    /// <summary>Series S input: picking it sets the DLSS mode, as the Series X input does.</summary>
     private void NvSRes_Changed(object sender, RoutedEventArgs e)
     {
         UpdateUpscaleInfo();
-        if (_nvLoading || !IsLoaded) return;
+        if (_nvLoading || !IsLoaded) return;   // (also skips the events of InitializeComponent)
         _nvDirty = true;
         if (NvSelectedTag(NvConsoleBox) != "series-s") return;
         _nvLoading = true;
@@ -1299,17 +1403,19 @@ public partial class MainWindow : Window
     private void NvConsole_Changed(object sender, RoutedEventArgs e)
     {
         UpdateUpscaleInfo();
-        if (_nvLoading || !IsLoaded) return;
+        if (_nvLoading || !IsLoaded) return;   // (also skips the events of InitializeComponent)
         _nvDirty = true;
         NvUpdatePictureRows();
     }
 
+    /// <summary>Writes the settings above into darner-settings.txt; every other line of the file stays as it is.</summary>
     private void NvSaveSettings_Click(object sender, RoutedEventArgs e)
     {
         try
         {
             var dlss = NvSelectedTag(NvDlssBox);
             var series = NvSelectedTag(NvConsoleBox);
+            // (key, value, the value the game assumes when the key is missing: then a missing key stays missing)
             var wanted = new List<(string Key, string Value, string Default)>
             {
                 ("DARNER_MENU_DLSS", dlss, "quality"),
@@ -1376,13 +1482,14 @@ public partial class MainWindow : Window
         return path;
     }
 
+    // Release Notes: see MainWindow.ReleaseNotes.cs
 
     private async void Nav_Checked(object sender, RoutedEventArgs e)
     {
         UpdateTitleSection(sender as RadioButton);
-        _ = Dispatcher.BeginInvoke(PlacePageConsoles);
+        _ = Dispatcher.BeginInvoke(PlacePageConsoles);   // Darner's console: back on its page, or on Launch
         if (LaunchView == null || ReleaseNotesView == null || PortStatusView == null || SettingsView == null || NvidiaView == null || CnfView == null || HomeView == null || SaveView == null || ModsView == null) return;
-        FlushLaunchOptionsSave();
+        FlushLaunchOptionsSave();   // an edit made just before leaving Settings is saved
         HomeView.Visibility = HomeNavButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (HomeNavButton.IsChecked == true) UpdateOneClickState();
         ReleaseNotesView.Visibility = ReleaseNotesNavButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -1390,19 +1497,18 @@ public partial class MainWindow : Window
         SaveView.Visibility = SaveNavButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (SaveNavButton.IsChecked == true) { RefreshSavePage(); RefreshVictorySavePage(); RefreshVodkaSavePage(); _ = RefreshAutoSaveListAsync(); }
         ModsView.Visibility = ModsNavButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        SaveBackupView.Visibility = SaveBackupNavButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        if (SaveBackupNavButton.IsChecked == true) _ = RefreshSaveBackupPageAsync();
+        if (SaveNavButton.IsChecked == true && SaveBackupsTab.IsChecked == true) _ = RefreshSaveBackupPageAsync();
         if (ModsNavButton.IsChecked != true && PortwatchHost?.Content is Controls.PortwatchBrowser browser) browser.Close();
         RuntimeView.Visibility = RuntimeNavButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (RuntimeNavButton.IsChecked == true) _ = RefreshRuntimePageAsync();
         if (ModsNavButton.IsChecked == true) { RefreshModsPage(); RefreshVictoryModsPage(); }
         if (SaveNavButton.IsChecked == true || ModsNavButton.IsChecked == true) RefreshCnfPaths();
         LaunchView.Visibility = LaunchNavButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        if (LaunchNavButton.IsChecked == true) SyncPageRunnerStates();
+        if (LaunchNavButton.IsChecked == true) SyncPageRunnerStates();   // FoxHound and ReVIctory have no page of their own to refresh them
         NvidiaView.Visibility = NvidiaNavButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (NvidiaNavButton.IsChecked == true) { UpdateNvidiaState(); LoadNvidiaSettings(); }
         CnfView.Visibility = CnfNavButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        if (CnfNavButton.IsChecked != true) SetVodkaOnCnf(false);
+        if (CnfNavButton.IsChecked != true) SetVodkaOnCnf(false);   // leaving the page puts the Launch panel back
         if (CnfNavButton.IsChecked == true && !EnsureCnfShown()) { UpdateCnfState(); LoadCnfSettings(); }
         PortStatusView.Visibility = PortStatusNavButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = SettingsNavButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -1423,23 +1529,34 @@ public partial class MainWindow : Window
         }
     }
 
+    // Settings > Launch Options: the runner shown in the editor and its variable rows. Changes save automatically.
     private readonly LaunchOptionsStore _launchStore;
-    private RunnerProfile? _launchOptionsRunner;
-    private RunnerProfile? _launchOptionsTarget;
+    private RunnerProfile? _launchOptionsRunner;   // the runner whose rows the editor shows
+    private RunnerProfile? _launchOptionsTarget;   // set by a card's gear: show this one next
     private readonly System.Collections.ObjectModel.ObservableCollection<EnvVarRow> _envRows = new();
     private bool _loadingLaunchOptions;
     private DispatcherTimer? _launchOptionsSaveTimer;
 
+    /// <summary>
+    /// Fills the runner dropdown with the installed runners and shows one runner's settings: the one already
+    /// shown if it is still installed, else the runner selected on the Launch page, else the first installed one.
+    /// </summary>
     private void LoadLaunchOptionsEditor()
     {
         FlushLaunchOptionsSave();
         LaunchEnvRows.ItemsSource = _envRows;
 
-        var installed = _launchProfiles.Where(p => !p.IsPageRunner && RunnerInstalled(p)).ToList();
-        if (!_vodkaOnCnf && _profiles.FirstOrDefault(IsVodka) is { } vodka && RunnerInstalled(vodka))
+        var installed = _launchProfiles.Where(p => !p.IsPageRunner && RunnerInstalled(p)).ToList();   // page runners have their own settings, not launch options
+        if (!_vodkaOnCnf && _profiles.FirstOrDefault(IsVodkaOnly) is { } vodka && RunnerInstalled(vodka))
             installed.Add(vodka);
+        // Vodka-RDNA is listed here too, whether or not it is on Launch.
+        foreach (var family in new[] { "vodka-rdna" })
+            if (_profiles.FirstOrDefault(p => p.Id == family) is { } member && RunnerInstalled(member) && installed.All(p => p.Id != family))
+                installed.Add(member);
         var requested = _launchOptionsTarget;
         _launchOptionsTarget = null;
+        // Quick Play sets a runner up before it is installed: it is listed anyway. So is a runner whose gear was
+        // clicked while it is not in the Launch list (Vodka, shown on Larp Based).
         if (requested is { IsPageRunner: false } && installed.All(p => p.Id != requested.Id))
             installed.Add(requested);
         var target = installed.FirstOrDefault(p => p.Id == requested?.Id)
@@ -1464,13 +1581,14 @@ public partial class MainWindow : Window
             LaunchOptionsArgsBox.Text = "";
             _loadingLaunchOptions = false;
             UpdateEnvRowsEmptyText();
-            SetLaunchOptionsStatus("No runners are installed yet. Install one on the Launch page first.", ThemeBrushes.Get("Text.StatusIdle"));
+            SetLaunchOptionsStatus("No runners are installed yet. Install one on the Launch page first.", "Text.StatusIdle");
             return;
         }
 
         ShowLaunchOptions(target);
     }
 
+    /// <summary>Loads one runner's saved launch options into the editor.</summary>
     private void ShowLaunchOptions(RunnerProfile profile)
     {
         _launchOptionsRunner = profile;
@@ -1485,11 +1603,12 @@ public partial class MainWindow : Window
 
         UpdateEnvRowsEmptyText();
         if (_launchStore.LoadProblem is { } problem)
-            SetLaunchOptionsStatus(problem, ThemeBrushes.Get("Status.WarningVivid"));
+            SetLaunchOptionsStatus(problem, "Status.WarningVivid");
         else
-            SetLaunchOptionsStatus(DescribeLaunchOptions(options), ThemeBrushes.Get("Text.StatusIdle"));
+            SetLaunchOptionsStatus(DescribeLaunchOptions(options), "Text.StatusIdle");
     }
 
+    /// <summary>The gear on a runner card: opens Settings with that runner's launch options (or Custom Runner settings).</summary>
     private void OpenRunnerSettings_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not System.Windows.Controls.Button { Tag: RunnerProfile profile }) return;
@@ -1497,6 +1616,7 @@ public partial class MainWindow : Window
         OpenRunnerSettings(profile);
     }
 
+    /// <summary>The gear on the Launch banner: the same as the gear on the selected runner's card.</summary>
     private void RunnerGear_Click(object sender, RoutedEventArgs e)
     {
         if (Selected is { } profile) OpenRunnerSettings(profile);
@@ -1506,12 +1626,12 @@ public partial class MainWindow : Window
     {
         if (IsCustomId(profile.Id))
         {
-            ShowRunnerSettingsPopup(profile, finishSetup: false);
+            ShowRunnerSettingsPopup(profile, finishSetup: false);   // name, GitHub URL and Remove
             return;
         }
         if (profile.IsPageRunner)
         {
-            OpenPageRunnerSettings(profile);
+            OpenPageRunnerSettings(profile);   // Darner's page, FoxHound's settings pop-up, ReVIctory's options
             return;
         }
 
@@ -1522,10 +1642,11 @@ public partial class MainWindow : Window
         }
 
         FlushLaunchOptionsSave();
-        _launchOptionsTarget = profile;
+        _launchOptionsTarget = profile;   // the editor switches to it when it next loads
 
         if (SettingsNavButton.IsChecked == true) LoadLaunchOptionsEditor();
-        else SettingsNavButton.IsChecked = true;
+        else SettingsNavButton.IsChecked = true;   // Nav_Checked loads the editor
+        ShowSettingsCategory(RunnerSettingsExpander);
         RunnerSettingsExpander.IsExpanded = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => LaunchOptionsCard.BringIntoView());
     }
@@ -1534,7 +1655,7 @@ public partial class MainWindow : Window
     {
         if (_loadingLaunchOptions || LaunchOptionsRunnerBox.SelectedItem is not RunnerProfile profile) return;
         if (profile.Id == _launchOptionsRunner?.Id) return;
-        FlushLaunchOptionsSave();
+        FlushLaunchOptionsSave();   // the previous runner's last edit is saved before switching
         ShowLaunchOptions(profile);
     }
 
@@ -1590,6 +1711,7 @@ public partial class MainWindow : Window
         ScheduleLaunchOptionsSave();
     }
 
+    /// <summary>Adds NAME=value lines from the clipboard; a name that already has a row gets the new value.</summary>
     private void PasteEnvList_Click(object sender, RoutedEventArgs e)
     {
         string text;
@@ -1599,10 +1721,11 @@ public partial class MainWindow : Window
         var env = LaunchOptionsService.ParseEnv(text, out var errors);
         if (env.Count == 0)
         {
-            SetLaunchOptionsStatus("Nothing to paste: copy lines like NAME=value first.", ThemeBrushes.Get("Status.DangerMuted"));
+            SetLaunchOptionsStatus("Nothing to paste: copy lines like NAME=value first.", "Status.DangerMuted");
             return;
         }
 
+        // Drop empty rows left from "Add variable" so the pasted list is not split by blanks.
         foreach (var blank in _envRows.Where(r => r.Name.Trim() == "" && r.Value.Trim() == "").ToList())
         {
             blank.PropertyChanged -= EnvRow_PropertyChanged;
@@ -1619,16 +1742,17 @@ public partial class MainWindow : Window
         UpdateEnvRowsEmptyText();
         FlushLaunchOptionsSave(force: true);
         if (errors.Count > 0)
-            SetLaunchOptionsStatus(LaunchOptionsStatusText.Text + $" Skipped {errors.Count} line(s). {errors[0]}", ThemeBrushes.Get("Status.WarningVivid"));
+            SetLaunchOptionsStatus(LaunchOptionsStatusText.Text + $" Skipped {errors.Count} line(s). {errors[0]}", "Status.WarningVivid");
     }
 
+    /// <summary>Copies the variables as NAME=value lines (what Paste list reads), plus the extra arguments as a comment.</summary>
     private void CopyEnvList_Click(object sender, RoutedEventArgs e)
     {
         var rows = _envRows.Where(r => r.Name.Trim() != "").ToList();
         var args = LaunchOptionsArgsBox.Text.Trim();
         if (rows.Count == 0 && args == "")
         {
-            SetLaunchOptionsStatus("Nothing to copy yet.", ThemeBrushes.Get("Text.StatusIdle"));
+            SetLaunchOptionsStatus("Nothing to copy yet.", "Text.StatusIdle");
             return;
         }
 
@@ -1640,14 +1764,15 @@ public partial class MainWindow : Window
         try
         {
             Clipboard.SetText(sb.ToString());
-            SetLaunchOptionsStatus($"Copied {rows.Count} variable(s) to the clipboard.", ThemeBrushes.Get("Status.SuccessVivid"));
+            SetLaunchOptionsStatus($"Copied {rows.Count} variable(s) to the clipboard.", "Status.SuccessVivid");
         }
         catch (Exception ex)
         {
-            SetLaunchOptionsStatus("Could not copy: " + ex.Message, ThemeBrushes.Get("Status.DangerMuted"));
+            SetLaunchOptionsStatus("Could not copy: " + ex.Message, "Status.DangerMuted");
         }
     }
 
+    /// <summary>Saves shortly after the last change, so typing does not write the file on every key.</summary>
     private void ScheduleLaunchOptionsSave()
     {
         if (_loadingLaunchOptions || _launchOptionsRunner == null) return;
@@ -1660,6 +1785,7 @@ public partial class MainWindow : Window
         _launchOptionsSaveTimer.Start();
     }
 
+    /// <summary>Saves now if a save is waiting (or always, with <paramref name="force"/>).</summary>
     private void FlushLaunchOptionsSave(bool force = false)
     {
         var pending = _launchOptionsSaveTimer?.IsEnabled == true;
@@ -1667,6 +1793,10 @@ public partial class MainWindow : Window
         if (pending || force) SaveLaunchOptions();
     }
 
+    /// <summary>
+    /// Saves the rows that are valid. A row with a missing, invalid or repeated name is marked and left out,
+    /// and the status line says why. A fully empty row is ignored.
+    /// </summary>
     private void SaveLaunchOptions()
     {
         if (_launchOptionsRunner is not { } profile) return;
@@ -1678,7 +1808,7 @@ public partial class MainWindow : Window
         {
             var row = _envRows[i];
             var name = row.Name.Trim();
-            var value = row.Value;
+            var value = row.Value;   // used exactly as typed: spaces can matter in a value
 
             if (name == "" && value.Trim() == "") { row.Error = null; continue; }
             if (name == "") row.Error = "Add a name.";
@@ -1695,17 +1825,17 @@ public partial class MainWindow : Window
         _launchStore.Set(profile.Id, options);
         if (_launchStore.Save() is { } saveError)
         {
-            SetLaunchOptionsStatus("Not saved: " + saveError, ThemeBrushes.Get("Status.DangerMuted"));
+            SetLaunchOptionsStatus("Not saved: " + saveError, "Status.DangerMuted");
             return;
         }
 
         var saved = "Saved. " + DescribeLaunchOptions(options);
         if (_launchStore.TakeNotice() is { } notice)
-            SetLaunchOptionsStatus($"{saved} {notice}", ThemeBrushes.Get("Status.WarningVivid"));
+            SetLaunchOptionsStatus($"{saved} {notice}", "Status.WarningVivid");
         else if (problems > 0)
-            SetLaunchOptionsStatus($"{saved} {problems} row(s) skipped. {firstProblem}", ThemeBrushes.Get("Status.WarningVivid"));
+            SetLaunchOptionsStatus($"{saved} {problems} row(s) skipped. {firstProblem}", "Status.WarningVivid");
         else
-            SetLaunchOptionsStatus(saved, ThemeBrushes.Get("Status.SuccessVivid"));
+            SetLaunchOptionsStatus(saved, "Status.SuccessVivid");
     }
 
     private static string DescribeLaunchOptions(RunnerLaunchOptions? options)
@@ -1716,10 +1846,10 @@ public partial class MainWindow : Window
         return text + ".";
     }
 
-    private void SetLaunchOptionsStatus(string text, Brush color)
+    private void SetLaunchOptionsStatus(string text, string brushKey)
     {
         LaunchOptionsStatusText.Text = text;
-        LaunchOptionsStatusText.Foreground = color;
+        LaunchOptionsStatusText.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
     }
 
     private sealed record RunnerStorageItem(RunnerProfile? Profile, string Name, string SizeText, bool CanDelete, string Location = "");
@@ -1740,6 +1870,8 @@ public partial class MainWindow : Window
         var (cacheBytes, items) = await Task.Run(() =>
         {
             var cBytes = RunnerService.GetDirectorySize(cacheDir);
+            // Built-in runners first, then the three CNF runners, then Custom Runners that have a GitHub link (last).
+            // A Custom Runner without a link is not shown here.
             var list = _profiles.Where(p => !p.IsCustom).Select(StorageItemFor).ToList();
             list.Add(CnfStorageItem(CnfDisplayName(CnfRunner.Original), CnfOriginalFolder));
             list.Add(CnfStorageItem(CnfDisplayName(CnfRunner.Community), CnfCommunityFolder));
@@ -1758,7 +1890,11 @@ public partial class MainWindow : Window
         VodkaCachePathText.Text = vodkaCache;
         VodkaCacheSizeText.Text = Directory.Exists(vodkaCache) ? RunnerService.FormatBytes(vodkaCacheBytes) : "0 B";
         DeleteVodkaCacheButton.IsEnabled = Directory.Exists(vodkaCache);
-        RunnerStorageList.ItemsSource = items;
+        RunnerStorageList.ItemsSource = items.Select(item => item with
+        {
+            CanDelete = item.CanDelete && (item.Profile is { } profile
+                ? HasRemovableBuild(profile) : !IsPlayerRunnerPath(item.Location))
+        }).ToList();
         RunnerStorageLoadingText.Visibility = Visibility.Collapsed;
 
         var darnerCache = DarnerCacheDir;
@@ -1775,6 +1911,8 @@ public partial class MainWindow : Window
 
     private static RunnerStorageItem StorageItemFor(RunnerProfile p)
     {
+        // The source folder, and for a Custom Runner the release installed from GitHub too. The row's location is the
+        // source folder, or the release folder when only that one is there.
         var dir = RunnerService.SourceDir(p);
         var release = RunnerService.ReleaseDir(p);
         var dirs = new[] { dir, release }.Where(Directory.Exists).ToList();
@@ -1783,15 +1921,18 @@ public partial class MainWindow : Window
             Directory.Exists(dir) || !Directory.Exists(release) ? dir : release);
     }
 
+    /// <summary>One CNF runner's row in Installed Runners: its own folder, deletable when it exists.</summary>
     private static RunnerStorageItem CnfStorageItem(string name, string folder)
     {
+        // A retained data or mods directory by itself is not an installed runner.
         var exists = CnfFilesPresentIn(folder);
         return new RunnerStorageItem(null, name,
             exists ? RunnerService.FormatBytes(RunnerService.GetDirectorySize(folder)) : "Not installed",
             exists, folder);
     }
 
-    private static async Task RefreshCacheRowAsync(string folder, System.Windows.Controls.TextBlock pathText, System.Windows.Controls.TextBlock sizeText, System.Windows.Controls.Button deleteButton, System.Windows.Controls.TextBlock loadingText)
+    /// <summary>Shows one shared cache row: the cache folder inside a CNF runner's folder.</summary>
+    private static async Task RefreshCacheRowAsync(string folder, Controls.PathChip pathText, System.Windows.Controls.TextBlock sizeText, System.Windows.Controls.Button deleteButton, System.Windows.Controls.TextBlock loadingText)
     {
         var cache = Path.Combine(folder, "cache");
         var bytes = await Task.Run(() => RunnerService.GetDirectorySize(cache));
@@ -1807,6 +1948,7 @@ public partial class MainWindow : Window
 
     private Task DeleteCnfCacheAsync(string folder, string name) => DeleteCacheAsync(Path.Combine(folder, "cache"), name);
 
+    /// <summary>%LOCALAPPDATA%\darner\cache: the shared cache folder inside the Darner folder.</summary>
     private static string DarnerCacheDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "darner", "cache");
 
@@ -1825,32 +1967,45 @@ public partial class MainWindow : Window
             await DeleteCnfFolderAsync(item);
             return;
         }
-        var profile = item.Profile;
+        await DeleteManagedBuildAsync(item.Profile, item.Location);
+    }
+
+    private async Task DeleteManagedBuildAsync(RunnerProfile profile, string? displayedPath = null)
+    {
+        if (RunnerService.LinkedExe(profile) != null) return;
         try
         {
             var dir = RunnerService.SourceDir(profile);
             var release = RunnerService.ReleaseDir(profile);
             if (string.IsNullOrWhiteSpace(profile.Id) || profile.Id is "." or ".."
                 || profile.Id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return;
-            if (!dir.Equals(item.Location, StringComparison.OrdinalIgnoreCase) && !release.Equals(item.Location, StringComparison.OrdinalIgnoreCase))
+            if (displayedPath != null && !dir.Equals(displayedPath, StringComparison.OrdinalIgnoreCase)
+                && !release.Equals(displayedPath, StringComparison.OrdinalIgnoreCase))
             { await RefreshStorageAsync(); return; }
+            bool StillOwned(string path, Func<RunnerProfile, string> getPath) =>
+                RunnerService.LinkedExe(profile) == null && path.Equals(getPath(profile), StringComparison.OrdinalIgnoreCase)
+                && !IsPlayerRunnerPath(path);
             var removed = false;
-            if (Directory.Exists(dir))
+            if (Directory.Exists(dir) && StillOwned(dir, RunnerService.SourceDir))
                 removed |= await RemoveStorageFolderAsync(dir,
-                    $"Delete {profile.Name}'s source and builds? Clearing the checkbox also removes saves, backups and mods.", offerKeep: true);
-            if (Directory.Exists(release))
+                    $"Delete {profile.Name}'s source and builds? Clearing the checkbox also removes saves, backups and mods.",
+                    offerKeep: true, stillOwned: () => StillOwned(dir, RunnerService.SourceDir));
+            // A Custom Runner's release from GitHub (releases\<id>) is its own folder.
+            if (Directory.Exists(release) && StillOwned(release, RunnerService.ReleaseDir))
                 removed |= await RemoveStorageFolderAsync(release,
-                    $"Delete {profile.Name}'s installed release? Clearing the checkbox also removes saves, backups and mods.", offerKeep: true);
+                    $"Delete {profile.Name}'s installed release? Clearing the checkbox also removes saves, backups and mods.",
+                    offerKeep: true, stillOwned: () => StillOwned(release, RunnerService.ReleaseDir));
             if (!removed) return;
             _config.InstalledVersions.Remove(profile.Id);
             _configService.Save(_config);
 
+            // Show it as not installed right away: card colour, its launch-options gear, and the Launch Options list.
             SyncCardInstallState(profile, installed: false);
             LoadLaunchOptionsEditor();
 
             await RefreshStorageAsync();
             await RefreshVersionAsync();
-            await CheckAllRunnersHealthAsync();
+            await CheckAllRunnersHealthAsync();   // also refreshes anything else that counts installed runners
         }
         catch (Exception ex)
         {
@@ -1858,38 +2013,29 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Removes a CNF install, keeping data and mods unless the user opts out.</summary>
     private async Task DeleteCnfFolderAsync(RunnerStorageItem item)
     {
         var folder = item.Location;
-        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return;
-        var matches = new[] { CnfOriginalFolder, CnfCommunityFolder, CnfAmdFolder, CnfGimzzyFolder }
-            .Count(path => AtOrUnder(path, folder) || AtOrUnder(folder, path));
-        if (matches > 1)
+        if (_cnfConfiguring || string.IsNullOrEmpty(folder) || !Directory.Exists(folder) || IsPlayerRunnerPath(folder)) return;
+        var matches = Enum.GetValues<CnfRunner>()
+            .Where(runner => AtOrUnder(CnfFolderFor(runner), folder) || AtOrUnder(folder, CnfFolderFor(runner)))
+            .ToArray();
+        if (matches.Length > 1)
         {
             LocBox.Show("Several runners use this folder. Check the folder shown under each runner's Play button before deleting it.",
                 "Delete", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-        if (matches == 0 || !CnfFilesPresentIn(folder)
-            || !new[] { CnfOriginalFolder, CnfCommunityFolder, CnfAmdFolder, CnfGimzzyFolder }
-                .Contains(folder, StringComparer.OrdinalIgnoreCase))
-        {
-            await RefreshStorageAsync();
-            return;
-        }
+        if (matches.Length != 1) { await RefreshStorageAsync(); return; }
+        var runner = matches[0];
+        bool StillOwned() => !_cnfConfiguring && folder.Equals(CnfFolderFor(runner), StringComparison.OrdinalIgnoreCase)
+            && item.Name == CnfDisplayName(runner) && CnfFilesPresentIn(folder) && !IsPlayerRunnerPath(folder);
         try
         {
-            var target = CnfRemovalTarget(folder, item.Name);
-            if (target != null)
-            {
-                if (!StorageIdle() || !CanRemoveDirectory(folder) || !CanDeleteRunnerExe(target)
-                    || !ConfirmRemoval(Localizer.T(@"Remove only bin\larp.exe? Other files in this custom folder are kept."), target)
-                    || !StorageIdle() || !CanRemoveDirectory(folder)
-                    || !CanDeleteRunnerExe(target) || target != CnfRemovalTarget(folder, item.Name)) return;
-                File.Delete(target);
-            }
-            else if (!await RemoveStorageFolderAsync(folder,
-                        $"Delete {item.Name}? Clearing the checkbox also deletes saves, settings and mods in this folder.", offerKeep: true)) return;
+            if (!StillOwned() || !await RemoveStorageFolderAsync(folder,
+                    $"Delete {item.Name}? Clearing the checkbox also deletes saves, settings and mods in this folder.",
+                    offerKeep: true, stillOwned: StillOwned)) return;
             ForgetCnfInstall(folder);
             _configService.Save(_config);
             await RefreshStorageAsync();
@@ -1899,6 +2045,38 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LocBox.Show($"Failed to delete {item.Name}: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void NvidiaUninstall_Click(object sender, RoutedEventArgs e) => NvidiaDeleteExe_Click(sender, e);
+
+    private async void Uninstall_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selected is not { } profile || RunnerService.LinkedExe(profile) != null
+            || Progress.IsIndeterminate || !StorageIdle()) return;
+        if (!profile.IsPageRunner)
+        {
+            if (_runners.IsInstalled(profile)) await DeleteManagedBuildAsync(profile);
+            return;
+        }
+        if (PageRunnerBusy(profile) || PageRunnerRunning(profile)) return;
+        if (IsNvidiaProfile(profile)) { NvidiaDeleteExe_Click(sender, e); return; }
+        if (IsReVIctory(profile)) { ReVIctoryDeleteExe_Click(sender, e); return; }
+        if (!IsFoxHound(profile) || !FoxHoundInstalled) return;
+        var folder = FoxHoundRoot;
+        bool StillOwned() => FoxHoundInstalled && folder == FoxHoundRoot && !IsPlayerRunnerPath(folder);
+        try
+        {
+            if (!await RemoveStorageFolderAsync(folder, "Delete FoxHound's installed files?",
+                    offerKeep: true, stillOwned: StillOwned)) return;
+            _config.FoxHoundTag = "";
+            _configService.Save(_config);
+            UpdateFoxHoundState();
+            await RefreshStorageAsync();
+        }
+        catch (Exception ex)
+        {
+            LocBox.Show("Failed to delete FoxHound: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -1951,13 +2129,14 @@ public partial class MainWindow : Window
         catch (Exception ex) { LocBox.Show("Could not open browser: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
+    // A manual check supersedes a slow startup request and any retry it has scheduled.
     private int _launcherCheckGeneration;
 
     private void RememberLauncherCheck(LauncherUpdateResult? result)
     {
         if (!_config.LimitStartupChecks) return;
         var check = result is { HasRelease: true } && Version.TryParse(result.LatestVersion?.TrimStart('v', 'V'), out _)
-            ? new LauncherCheck(DateTimeOffset.UtcNow, LauncherUpdateService.CurrentVersionString, result.IsUpdateAvailable)
+            ? new LauncherCheck(DateTimeOffset.UtcNow, LauncherUpdateService.CurrentVersionString, result.IsUpdateAvailable, result.LatestVersion)
             : null;
         if (_config.LastLauncherCheck == check) return;
         _config.LastLauncherCheck = check;
@@ -1970,17 +2149,18 @@ public partial class MainWindow : Window
         CheckLauncherUpdateButton.IsEnabled = false;
         OpenReleaseButton.Visibility = Visibility.Collapsed;
         LauncherUpdateStatusText.Text = "Checking for updates...";
-        LauncherUpdateStatusText.Foreground = ThemeBrushes.Get("Text.StatusNeutral");
+        LauncherUpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, "Text.StatusNeutral");
 
         try
         {
             var res = await _launcherUpdates.CheckForUpdateAsync();
             RememberLauncherCheck(res);
             SetUpdateIndicator(res.IsUpdateAvailable);
+            ShowOutdatedWarning(res.LatestVersion);
             LauncherUpdateStatusText.Text = res.Message;
-            LauncherUpdateStatusText.Foreground = res.IsUpdateAvailable
-                ? ThemeBrushes.Get("Status.WarningVivid")
-                : res.HasRelease ? ThemeBrushes.Get("Status.SuccessVivid") : ThemeBrushes.Get("Text.StatusNeutral");
+            LauncherUpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, res.IsUpdateAvailable
+                ? "Status.WarningVivid"
+                : res.HasRelease ? "Status.SuccessVivid" : "Text.StatusNeutral");
 
             _latestReleaseUrl = res.ReleaseUrl;
             _latestUpdate = res.IsUpdateAvailable ? res : null;
@@ -1995,7 +2175,7 @@ public partial class MainWindow : Window
         {
             RememberLauncherCheck(null);
             LauncherUpdateStatusText.Text = "Could not check for updates: " + ex.Message;
-            LauncherUpdateStatusText.Foreground = ThemeBrushes.Get("Status.Danger");
+            LauncherUpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, "Status.Danger");
         }
         finally
         {
@@ -2007,7 +2187,7 @@ public partial class MainWindow : Window
     {
         if (_latestUpdate is { } update && CanInstall(update))
         {
-            if (_launcherUpdating) return;
+            if (_launcherUpdating) return;   // Auto Update is already installing this one, or waiting to
             _launcherUpdating = true;
             CheckLauncherUpdateButton.IsEnabled = false;
             OpenReleaseButton.IsEnabled = false;
@@ -2023,7 +2203,7 @@ public partial class MainWindow : Window
             {
                 LauncherUpdateService.LogProblem($"manual update to {update.LatestVersion} failed: " + ex);
                 LauncherUpdateStatusText.Text = "Update failed: " + ex.Message;
-                LauncherUpdateStatusText.Foreground = ThemeBrushes.Get("Status.Danger");
+                LauncherUpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, "Status.Danger");
                 CheckLauncherUpdateButton.IsEnabled = true;
                 OpenReleaseButton.IsEnabled = true;
                 EndLauncherUpdate();
@@ -2035,14 +2215,21 @@ public partial class MainWindow : Window
             AmericasLauncher.Services.ExternalLink.Open(_latestReleaseUrl);
     }
 
+    /// <summary>"Update Now" installs in place; a release without its zip yet, or a development build, opens the page.</summary>
     private static bool CanInstall(LauncherUpdateResult res) =>
         res.IsUpdateAvailable && !string.IsNullOrWhiteSpace(res.DownloadUrl) && LauncherUpdateService.CanSelfUpdate;
 
+    /// <summary>
+    /// An update is being downloaded, is waiting or is being installed. Only one runs at a time: two would unpack into
+    /// the same temporary folder and swap the same files.
+    /// </summary>
     private bool _launcherUpdating;
     private bool _updateLockedWindow;
 
+    // Multiple Runtime downloads can be in progress at the same time.
     private int _runtimeDownloads;
 
+    /// <summary>An update failed: the window is usable again and another update can start.</summary>
     private void EndLauncherUpdate()
     {
         _launcherUpdating = false;
@@ -2053,15 +2240,27 @@ public partial class MainWindow : Window
 
     private const string UpdateWaitingText = "The update is ready. It installs when the running install or game has finished.";
 
-    private bool LauncherBusy =>
-        _runnerBusy || _launchCts != null
+    /// <summary>
+    /// True while the launcher runs something that closing it would cut off: a download, an install or a build of any
+    /// runner, a configure, or a game it started.
+    /// </summary>
+    private bool LauncherBusyExcludingSaveOps =>
+        _runnerBusy || _launchCts != null || _detected.Count > 0
         || _nvidiaBusy || _nvidiaRunning
         || _cnfBusy || _cnfRunning
         || _reviBusy || _reviRunning
         || _mxBusy || _mxRunning || _menyooBusy || _vodkaMoving
         || _storageDeleting || _runtimeDownloads > 0
-        || _foxBusy || _wsBusy || _mfgBusy || _autoSaveBusy;
+        || _foxBusy || _wsBusy;
 
+    private bool LauncherBusyExcludingSaveBackup => LauncherBusyExcludingSaveOps || _autoSaveBusy;
+
+    private bool LauncherBusy => LauncherBusyExcludingSaveBackup || _saveBackupBusy;
+
+    /// <summary>
+    /// Returns once nothing is running. An update restarts the launcher, so it waits here: closing the launcher in the
+    /// middle of a build leaves git and cargo running with nobody reading them, and a game loses its log and input.
+    /// </summary>
     private Task WaitUntilLauncherIdleAsync(Action onWaiting) => Dispatcher.InvokeAsync(async () =>
     {
         var told = false;
@@ -2074,6 +2273,8 @@ public partial class MainWindow : Window
             }
             await Task.Delay(TimeSpan.FromSeconds(1));
         }
+        // Nothing is running, and nothing can be started any more: the files are swapped and the launcher restarts
+        // within a moment, so a click on Install or Launch in that moment would be cut off.
         _updateLockedWindow = true;
         IsEnabled = false;
     }).Task.Unwrap();
@@ -2084,9 +2285,12 @@ public partial class MainWindow : Window
             && check.CanReuse(DateTimeOffset.UtcNow, LauncherUpdateService.CurrentVersionString, _config.AutoUpdate))
         {
             SetUpdateIndicator(check.UpdateAvailable);
+            ShowOutdatedWarning(check.LatestVersion);
             return;
         }
         var generation = ++_launcherCheckGeneration;
+        // Auto Update ON: the new version is downloaded and installed right away, no click needed.
+        // A failed check (no network yet, GitHub busy) is tried once more.
         for (var attempt = 1; attempt <= 2; attempt++)
         {
             if (generation != _launcherCheckGeneration) return;
@@ -2096,9 +2300,12 @@ public partial class MainWindow : Window
                 if (generation != _launcherCheckGeneration) return;
                 RememberLauncherCheck(res);
                 SetUpdateIndicator(res.IsUpdateAvailable);
+                ShowOutdatedWarning(res.LatestVersion);
                 _latestReleaseUrl = res.ReleaseUrl;
                 _latestUpdate = res.IsUpdateAvailable ? res : null;
                 ShowAvailableRelease();
+                // A development build (run from the source tree) never installs over its own build output.
+                // Started from a shortcut with --play: the game starts now, the update waits for the next normal start.
                 if (_config.AutoUpdate && res.IsUpdateAvailable && LauncherUpdateService.CanSelfUpdate && !StartedToPlay)
                 {
                     if (string.IsNullOrWhiteSpace(res.DownloadUrl))
@@ -2107,7 +2314,7 @@ public partial class MainWindow : Window
                         LauncherUpdateService.LogProblem($"auto update: {res.LatestVersion} has no zip asset yet");
                         return;
                     }
-                    if (_launcherUpdating) return;
+                    if (_launcherUpdating) return;   // Update Now was clicked first
                     _launcherUpdating = true;
                     AutoUpdateBannerText.Text = $"Updating to {res.LatestVersion}... the launcher restarts by itself.";
                     AutoUpdateBanner.Visibility = Visibility.Visible;
@@ -2137,6 +2344,7 @@ public partial class MainWindow : Window
             {
                 if (generation != _launcherCheckGeneration) return;
                 RememberLauncherCheck(null);
+                // Silent on startup, but written to %LocalAppData%\AmericasLauncher\update.log
                 LauncherUpdateService.LogProblem($"startup update check failed (attempt {attempt}): " + ex.Message);
                 if (attempt == 2) { LauncherUpdateStatusText.Text = "Auto Update failed: " + ex.Message; return; }
                 await Task.Delay(TimeSpan.FromSeconds(3));
@@ -2144,6 +2352,7 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Game opens its download page in the browser; it never becomes a page, so it stays unchecked.</summary>
     private void DownloadGameNav_Click(object sender, RoutedEventArgs e)
     {
         DownloadGameNavButton.IsChecked = false;
@@ -2176,6 +2385,28 @@ public partial class MainWindow : Window
     }
 
     private bool _languageInit;
+    private bool _themeInit;
+
+    private void Theme_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (_themeInit || !IsLoaded || ThemeBox.SelectedItem is not System.Windows.Controls.ComboBoxItem { Tag: string theme }) return;
+        var normalized = ThemeService.Normalize(theme);
+        if (_config.Theme != normalized)
+        {
+            _config.Theme = normalized;
+            _configService.Save(_config);
+        }
+        ThemeService.Apply(normalized);
+    }
+
+    private void OnThemeChanged()
+    {
+        RefreshReleaseNotesTheme();
+        UpdateCnfCards();
+        RefreshCnfLocationBar();
+        UpdateRunnerLegendAndButtons(Selected);
+        _ = RefreshSaveBackupPageIfShownAsync();
+    }
 
     private void UiScale_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
@@ -2186,12 +2417,14 @@ public partial class MainWindow : Window
         ApplyUiScale(pct);
     }
 
+    /// <summary>Scales the whole window content (the layout is measured at the scaled size, so it fills the window).</summary>
     private void ApplyUiScale(double pct)
     {
         if (UiScaleText != null) UiScaleText.Text = $"{pct:0}%";
         if (RootGrid != null) RootGrid.LayoutTransform = new System.Windows.Media.ScaleTransform(pct / 100, pct / 100);
     }
 
+    /// <summary>The default 1600x900 window is taller than a 4K TV at 300% (about 1280x720 points): fit it to the work area.</summary>
     private void ClampWindowToScreen()
     {
         var area = SystemParameters.WorkArea;
@@ -2205,6 +2438,7 @@ public partial class MainWindow : Window
         _config.Language = language;
         _configService.Save(_config);
         Localizer.SetLanguage(language);
+        // The page name after the title is a copy of the translated menu label: copy it again in the new language.
         UpdateTitleSection(_titleNav);
         UpdatePlayTimeViews();
         if (!CnfSaveOpenButton.IsEnabled)
@@ -2227,7 +2461,7 @@ public partial class MainWindow : Window
     {
         var enabled = AutoUpdateToggle.IsChecked == true;
         AutoUpdateToggle.Content = enabled ? "Auto Update: ON" : "Auto Update: OFF";
-        if (_config.AutoUpdate == enabled) return;
+        if (_config.AutoUpdate == enabled) return;   // set at startup
         _config.AutoUpdate = enabled;
         _configService.Save(_config);
     }
@@ -2235,12 +2469,13 @@ public partial class MainWindow : Window
     private const FileAttributes ConfigBlockingAttributes = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System;
     private bool _configSaveWarned;
 
+    /// <summary>config.json could not be written: log every failure, explain it once per session and offer the fix.</summary>
     private void ConfigSaveFailed(Exception error)
     {
         Log("[!!] Settings could not be saved: " + error.Message);
         if (_configSaveWarned) return;
         _configSaveWarned = true;
-        Dispatcher.BeginInvoke(() => ShowConfigSaveProblem(error));
+        Dispatcher.BeginInvoke(() => ShowConfigSaveProblem(error));   // the constructor can save before the window is shown
     }
 
     private void ShowConfigSaveProblem(Exception error)
@@ -2254,7 +2489,7 @@ public partial class MainWindow : Window
             try
             {
                 file.Attributes &= ~ConfigBlockingAttributes;
-                _configSaveWarned = false;
+                _configSaveWarned = false;   // explain again if something else still blocks the file
                 _configService.Save(_config);
                 return;
             }
@@ -2269,6 +2504,7 @@ public partial class MainWindow : Window
 
     private void DiscordRpc_Changed(object sender, RoutedEventArgs e)
     {
+        // The XAML sets the toggle's state before the config is loaded in the constructor; the constructor applies the saved value.
         if (_config is null) return;
         var enabled = DiscordRpcToggle.IsChecked == true;
         DiscordRpcToggle.Content = enabled ? "Discord RPC · GTA VI: ON" : "Discord RPC · GTA VI: OFF";
@@ -2282,10 +2518,12 @@ public partial class MainWindow : Window
         DiscordRpcService.SetEnabled(enabled);
     }
 
+        // The XAML sets the toggle's state before the config is loaded in the constructor; the constructor applies the saved value.
+
     private void ReviewBeforeBuild_Changed(object sender, RoutedEventArgs e)
     {
         var enabled = ReviewBeforeBuildToggle.IsChecked == true;
-        if (_config.ReviewBeforeBuild == enabled) return;
+        if (_config.ReviewBeforeBuild == enabled) return;   // set at startup
         _config.ReviewBeforeBuild = enabled;
         _configService.Save(_config);
         ApplyReviewBeforeBuild();
@@ -2294,9 +2532,9 @@ public partial class MainWindow : Window
 
     private void ShowPreLaunchTips_Changed(object sender, RoutedEventArgs e)
     {
-        if (_config is null) return;
+        if (_config is null) return;   // the XAML sets IsChecked before the config is loaded: nothing to save yet
         var enabled = ShowPreLaunchTipsToggle.IsChecked == true;
-        if (_config.ShowPreLaunchTips == enabled) return;
+        if (_config.ShowPreLaunchTips == enabled) return;   // set at startup
         _config.ShowPreLaunchTips = enabled;
         _configService.Save(_config);
         ApplyShowPreLaunchTips();
@@ -2307,16 +2545,22 @@ public partial class MainWindow : Window
         ShowPreLaunchTipsToggle.Content = _config.ShowPreLaunchTips ? "Show Pre-launch Tips: ON" : "Show Pre-launch Tips: OFF";
     }
 
+    /// <summary>
+    /// Off: one "Install / Update" button (download and build). On: "Update Source" (download only)
+    /// and "Build" (build the downloaded source only), so new runner code can be checked in between.
+    /// </summary>
     private void ApplyReviewBeforeBuild()
     {
         var review = _config.ReviewBeforeBuild;
         ReviewBeforeBuildToggle.Content = review ? "Review Before Build: ON" : "Review Before Build: OFF";
         ApplyActionButtons(Selected);
-        UpdateRunnerLegendAndButtons(Selected);
+        UpdateRunnerLegendAndButtons(Selected);   // Update Source and Build follow the switch (UpdatePageRunnerUi)
     }
 
+    /// <summary>One line of the Runners card: the runner's name, its address and the page it opens.</summary>
     private sealed record RunnerLink(string Name, string Description, string Url);
 
+    /// <summary>Custom Runners first, then Darner, FoxHound, ReVIctory, CNF and VIctory - SandBar.</summary>
     private List<RunnerLink> BuildRunnerLinks()
     {
         var links = new List<RunnerLink>();
@@ -2337,6 +2581,7 @@ public partial class MainWindow : Window
         return links;
     }
 
+    /// <summary>Rebuilt each time the card opens, so a custom URL or name set since then shows.</summary>
     private void RunnersExpander_Expanded(object sender, RoutedEventArgs e) =>
         RunnersDirectoryList.ItemsSource = BuildRunnerLinks();
 
@@ -2361,6 +2606,7 @@ public partial class MainWindow : Window
         }
     }
 
+    // Only a successful comparison can clear a known update or declare the build current.
     private void SyncCardInstallState(RunnerProfile profile, bool installed, bool updateAvailable = false, bool checkedUpstream = false)
     {
         var before = profile.HealthState;
@@ -2387,29 +2633,32 @@ public partial class MainWindow : Window
         return available;
     }
 
+    /// <summary>Shows the installed version and whether a newer one exists upstream.</summary>
     private async Task RefreshVersionAsync()
     {
-        var ticket = ++_refreshCounter;
+        var ticket = ++_refreshCounter;   // ignore results if the selection changed meanwhile
         UpdatePlayTimeViews();
 
         if (Selected is not { } profile)
         {
             VersionText.Text = "Emulator version: -";
-            SetStatus("", ThemeBrushes.Get("Text.StatusNone"));
+            SetStatus("", "Text.StatusNone");
             return;
         }
         if (profile.IsPageRunner)
         {
-            UpdatePageRunnerUi();
+            UpdatePageRunnerUi();   // no git: it has its own update check
             return;
         }
 
+        // git takes a moment to answer: the card shown before must not leave its pill and version line on this one.
         VersionText.Text = "";
-        SetStatus("", ThemeBrushes.Get("Text.StatusNone"));
-        if (profile.IsCustom) _ = LoadCustomReleasesAsync(profile);
+        SetStatus("", "Text.StatusNone");
+        if (profile.IsCustom) _ = LoadCustomReleasesAsync(profile);   // shows Install Release when the repository has releases
 
         try
         {
+            // A Custom Runner that runs its installed GitHub release: checked against the latest release (no git needed).
             if (await RefreshReleaseVersionAsync(profile, ticket)) return;
 
             var gitAvailable = await CanCheckRunnerUpdatesAsync();
@@ -2421,7 +2670,7 @@ public partial class MainWindow : Window
                 if (problem != null)
                 {
                     VersionText.Text = "Check the Custom Runner URL and source folder";
-                    SetStatus("Source unavailable", ThemeBrushes.Get("Status.WarningVivid"));
+                    SetStatus("Source unavailable", "Status.WarningVivid");
                     SyncCardInstallState(profile, installed: false);
                     Log("[!!] " + problem);
                     return;
@@ -2433,7 +2682,7 @@ public partial class MainWindow : Window
                 VersionText.Text = RunnerInstalled(profile)
                     ? "Emulator version: " + (BuiltVersion(profile) ?? "unknown")
                     : "Emulator version: not installed";
-                SetStatus("Git is unavailable", ThemeBrushes.Get("Text.StatusIdle"));
+                SetStatus("Git is unavailable", "Text.StatusIdle");
                 return;
             }
 
@@ -2444,12 +2693,12 @@ public partial class MainWindow : Window
                 if (source != "")
                 {
                     VersionText.Text = $"Source: {source} · not built yet";
-                    SetStatus("Downloaded, not built", ThemeBrushes.Get("Status.WarningVivid"));
+                    SetStatus("Downloaded, not built", "Status.WarningVivid");
                 }
                 else
                 {
                     VersionText.Text = "Emulator version: not installed";
-                    SetStatus("Not installed", ThemeBrushes.Get("Text.StatusIdle"));
+                    SetStatus("Not installed", "Text.StatusIdle");
                 }
                 SyncCardInstallState(profile, installed: false);
                 return;
@@ -2462,7 +2711,7 @@ public partial class MainWindow : Window
             VersionText.Text = needsBuild
                 ? $"Source: {version} · built: {built}"
                 : "Emulator version: " + (version == "" ? "unknown" : version);
-            SetStatus("Checking for updates...", ThemeBrushes.Get("Text.StatusIdle"));
+            SetStatus("Checking for updates...", "Text.StatusIdle");
 
             var status = await _runners.CheckForUpdateAsync(profile);
             if (ticket != _refreshCounter) return;
@@ -2473,20 +2722,20 @@ public partial class MainWindow : Window
             switch (status)
             {
                 case UpdateStatus.NotChecked when !needsBuild:
-                    SetStatus(Localizer.T("Installed"), ThemeBrushes.Get("Text.StatusIdle"));
+                    SetStatus(Localizer.T("Installed"), "Text.StatusIdle");
                     break;
                 case UpdateStatus.NotChecked:
                 case UpdateStatus.UpToDate when needsBuild:
-                    SetStatus("Source newer than build", ThemeBrushes.Get("Status.WarningVivid"));
+                    SetStatus("Source newer than build", "Status.WarningVivid");
                     break;
                 case UpdateStatus.UpToDate:
-                    SetStatus("Up to date", ThemeBrushes.Get("Status.SuccessVivid"));
+                    SetStatus("Up to date", "Status.SuccessVivid");
                     break;
                 case UpdateStatus.UpdateAvailable:
-                    SetStatus("New update available", ThemeBrushes.Get("Status.WarningVivid"));
+                    SetStatus("New update available", "Status.WarningVivid");
                     break;
                 default:
-                    SetStatus("Could not check for updates", ThemeBrushes.Get("Text.StatusIdle"));
+                    SetStatus("Could not check for updates", "Text.StatusIdle");
                     break;
             }
         }
@@ -2494,10 +2743,11 @@ public partial class MainWindow : Window
         {
             if (ticket != _refreshCounter) return;
             SyncCardInstallState(profile, RunnerInstalled(profile));
-            SetStatus("Could not check for updates", ThemeBrushes.Get("Text.StatusIdle"));
+            SetStatus("Could not check for updates", "Text.StatusIdle");
         }
     }
 
+    /// <summary>The short revision this runner was last built from, or null if the launcher does not know.</summary>
     private string? BuiltVersion(RunnerProfile profile) =>
         _config.InstalledVersions.TryGetValue(profile.Id, out var v) && !string.IsNullOrWhiteSpace(v) ? v : null;
 
@@ -2512,6 +2762,7 @@ public partial class MainWindow : Window
         ApplyRunnerButtons();
     }
 
+    /// <summary>Check for updates on a git runner's card: off while a job or a game runs, on again when it ends.</summary>
     private void SyncGitCheckButton()
     {
         if (VodkaCheckButton != null)
@@ -2521,13 +2772,20 @@ public partial class MainWindow : Window
         SyncCustomReleaseButton();
     }
 
+    /// <summary>Switches the Launch button between "Launch Game" and "Stop Game" and locks the rest of the UI.</summary>
     private void SetLaunchUi(bool active)
     {
         LaunchButton.Content = active ? "■  Stop Game" : "▶  Launch Game";
-        if (active) _stopRequested = false;
+        if (active) _stopRequested = false;   // a new launch starts with a clickable Stop
         ApplyRunnerButtons();
     }
 
+    /// <summary>
+    /// The one place that enables or disables the buttons, the runner list and the progress bar of the Launch page
+    /// for the git runners. It reads what is really going on (a build, a running game, a Stop that was clicked) and
+    /// never what the controls show, so it gives the same answer whoever calls it: a settings change or a health
+    /// check during a game leaves Stop Game clickable. A page runner keeps its own rules (UpdatePageRunnerUi).
+    /// </summary>
     private void ApplyRunnerButtons()
     {
         var profile = Selected;
@@ -2537,7 +2795,7 @@ public partial class MainWindow : Window
         Progress.IsIndeterminate = !idle;
         if (profile is { IsPageRunner: true })
         {
-            UpdatePageRunnerUi();
+            UpdatePageRunnerUi();   // its own rules; refreshed here so its buttons come back when a game or a build ends
             return;
         }
         var canInstall = idle && profile != null && profile.HealthState != RunnerHealthState.Broken && !IsMissingCustomUrl(profile);
@@ -2547,6 +2805,11 @@ public partial class MainWindow : Window
         SyncGitCheckButton();
     }
 
+    /// <summary>
+    /// Launch Game / Stop Game of a git runner. While a game runs it is the Stop button: clickable until it was
+    /// clicked once. Otherwise it needs an idle page, a link for a custom runner and, for Vodka and VIctory-Bogdy,
+    /// a built exe.
+    /// </summary>
     private bool LaunchButtonEnabled(RunnerProfile? profile)
     {
         if (_launchCts != null) return !_stopRequested;
@@ -2556,7 +2819,7 @@ public partial class MainWindow : Window
 
     private void EndLaunch(CancellationTokenSource cts)
     {
-        if (!ReferenceEquals(_launchCts, cts)) return;
+        if (!ReferenceEquals(_launchCts, cts)) return;   // already ended
         _launchCts = null;
         if (_launchProfile?.Id is { } playKey && PlayTimeStop(playKey) is { } played) Log(played);
         _launchProfile = null;
@@ -2565,8 +2828,7 @@ public partial class MainWindow : Window
         SetLogInputSender(null);
         cts.Dispose();
         SetLaunchUi(false);
-        UpdateRunnerLegendAndButtons(Selected);
-        DiscordRpcService.GameEnded();
+        UpdateRunnerLegendAndButtons(Selected);   // the card that is shown may be another one than the game's by now
         CommandLineGameEnded();
     }
 
@@ -2594,6 +2856,10 @@ public partial class MainWindow : Window
         return string.IsNullOrWhiteSpace(name) ? null : name;
     }
 
+    /// <summary>
+    /// Works at any time after Launch was clicked: while the game runs.
+    /// Stops the game and any leftover process of the runner's exe (e.g. darner.exe).
+    /// </summary>
     private void StopGame()
     {
         var cts = _launchCts;
@@ -2601,13 +2867,13 @@ public partial class MainWindow : Window
         if (cts == null) return;
 
         Log("Stopping...");
-        _stopRequested = true;
+        _stopRequested = true;   // prevent double clicks until the launch has fully ended
         ApplyRunnerButtons();
 
         try { cts.Cancel(); } catch (ObjectDisposedException) { }
 
         try { _runningProcess?.Kill(entireProcessTree: true); }
-        catch {   }
+        catch { /* already exited */ }
 
         if (profile != null)
         {
@@ -2624,7 +2890,7 @@ public partial class MainWindow : Window
     private async Task CheckAllRunnersHealthAsync()
     {
         var request = ++_healthRequest;
-        SyncPageRunnerStates();
+        SyncPageRunnerStates();   // their own installed check, no git
         if (!await CanCheckRunnerUpdatesAsync()) return;
 
         var tasks = _launchProfiles.Where(p => !p.IsPageRunner).Select(async p =>
@@ -2633,6 +2899,7 @@ public partial class MainWindow : Window
             var before = p.HealthState;
             var dir = RunnerService.SourceDir(p);
             var state = await _runners.CheckHealthAsync(p);
+            // Source already updated but not built yet: show it like an update (yellow). Not for a runner that runs its release.
             if (state is RunnerHealthState.UpToDate or RunnerHealthState.Installed && !RunnerService.UsesRelease(p) && BuiltVersion(p) is { } built)
             {
                 var source = await _runners.GetSourceVersionAsync(p);
@@ -2671,7 +2938,7 @@ public partial class MainWindow : Window
         }
         if (profile.IsPageRunner)
         {
-            UpdatePageRunnerUi();
+            UpdatePageRunnerUi();   // its own installed check and actions
             return;
         }
 
@@ -2694,19 +2961,24 @@ public partial class MainWindow : Window
         };
 
         ApplyRunnerButtons();
-        UpdatePageRunnerUi();
+        UpdatePageRunnerUi();   // puts back the git runners' buttons after a page runner was shown
     }
 
-    private void BrowseFolder_Click(object sender, RoutedEventArgs e)
+    private void BrowseFolder_Click(object sender, RoutedEventArgs e) => ChooseGameFolder(this);
+
+    internal void ChooseGameFolder(Window dialogOwner)
     {
         var dlg = new OpenFolderDialog { Title = Localizer.T("Select the game folder") };
-        if (dlg.ShowDialog(this) != true) return;
+        if (dlg.ShowDialog(dialogOwner) != true) return;
+        // The folder has the game in it: its exe is selected too, unless one inside this folder already is.
         var exe = GamePaths.Problem(dlg.FolderName, _config.GameExe) == null ? _config.GameExe
             : GameFinder.ExeIn(dlg.FolderName) ?? _config.GameExe;
         SaveGamePaths(dlg.FolderName, exe);
     }
 
-    private void BrowseExe_Click(object sender, RoutedEventArgs e)
+    private void BrowseExe_Click(object sender, RoutedEventArgs e) => ChooseGameExe(this);
+
+    internal void ChooseGameExe(Window dialogOwner)
     {
         var dlg = new OpenFileDialog
         {
@@ -2714,26 +2986,28 @@ public partial class MainWindow : Window
             Filter = Localizer.T("Game executable (*.exe)") + "|*.exe"
         };
         if (Directory.Exists(_config.GameFolder)) dlg.InitialDirectory = _config.GameFolder;
-        if (dlg.ShowDialog(this) == true) UseGameExecutable(dlg.FileName);
+        if (dlg.ShowDialog(dialogOwner) == true) UseGameExecutable(dlg.FileName);
     }
 
     private void UseGameExecutable(string exe)
     {
         if (!GamePaths.GameExeExists(exe) || Path.GetDirectoryName(exe) is not { } parent)
         {
-            SetStatus(GamePaths.ChooseGameExe, ThemeBrushes.Get("Status.Danger"));
+            SetStatus(GamePaths.ChooseGameExe, "Status.Danger");
             return;
         }
         if (GamePaths.Is32BitProgram(exe))
         {
             LocBox.Show(GamePaths.NotThe64BitGame, "AmericasLauncher", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return;   // the earlier choice stays
         }
 
         var folder = _config.GameFolder;
         if (string.IsNullOrWhiteSpace(folder)) folder = parent;
         else if (!Directory.Exists(folder) || !GamePaths.InsideGameFolder(folder, exe))
         {
+            // Changing the game folder also changes where some runners are installed.
+            // Keep both selections until the player accepts the new pair.
             var win = NewDialog("Change game folder", 560, 320);
             var change = new Button { Content = "Change game folder", Style = (Style)FindResource("PatriotBlueButton"), Margin = new Thickness(0, 0, 8, 0) };
             var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("SecondaryButton"), IsCancel = true, IsDefault = true };
@@ -2767,8 +3041,8 @@ public partial class MainWindow : Window
 
     private async void UpdateSource_Click(object sender, RoutedEventArgs e)
     {
-        if (Selected is not { } profile || profile.IsPageRunner) return;
-        if (RunnerService.IsChannelRunner(profile)) { VodkaSourceMenu.IsOpen = true; return; }
+        if (Selected is not { } profile || profile.IsPageRunner) return;   // hidden for page runners
+        if (RunnerService.IsChannelRunner(profile)) { VodkaSourceMenu.IsOpen = true; return; }   // Stable / Experimental menu
         SetBusy(true);
         try
         {
@@ -2790,10 +3064,11 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>"Install / Update" (download and build), or "Build" (build only) with Review Before Build on.</summary>
     private async void Install_Click(object sender, RoutedEventArgs e)
     {
         if (Selected is not { } profile) return;
-        if (profile.IsPageRunner) { PageRunnerInstall(profile); return; }
+        if (profile.IsPageRunner) { PageRunnerInstall(profile); return; }   // its own Install menu
         if (!RequireGamePaths()) return;
         if (RunnerService.LinkedExe(profile) != null) return;
         if (RunnerService.IsChannelRunner(profile))
@@ -2804,8 +3079,11 @@ public partial class MainWindow : Window
                 VodkaSourceMenu.IsOpen = true;
                 return;
             }
+            // Grey Build: nothing new to build. A source whose exe is missing (failed or deleted build) can still be built.
             if (!VodkaBuildPending(profile) && _runners.IsInstalled(profile)) return;
         }
+        // A first download and first build of Vodka or Vodka-RDNA: Use Pre-Settings opens by itself when the build is done.
+        var firstBuild = !_runners.IsInstalled(profile);
         SetBusy(true);
         try
         {
@@ -2815,6 +3093,9 @@ public partial class MainWindow : Window
             _config.SelectedRunnerId = profile.Id;
             _configService.Save(_config);
             if (ok && RunnerService.IsChannelRunner(profile)) VodkaSource.MarkBuilt(RunnerService.SourceDir(profile));
+            if (ok && firstBuild && profile.Id is "vodka" or "vodka-rdna")
+                _ = Dispatcher.BeginInvoke(new Action(() => VodkaPreSettings_Click(this, new RoutedEventArgs())),
+                    System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
             if (ok)
             {
@@ -2827,7 +3108,7 @@ public partial class MainWindow : Window
             }
 
             await RefreshVersionAsync();
-            await CheckAllRunnersHealthAsync();
+            await CheckAllRunnersHealthAsync();   // recolours the cards (yellow -> green after an update)
         }
         catch (Exception ex)
         {
@@ -2837,10 +3118,14 @@ public partial class MainWindow : Window
         {
             SetBusy(false);
             if (RunnerService.IsChannelRunner(profile)) UpdateRunnerLegendAndButtons(Selected);
-            UpdateCnfCards();
+            UpdateCnfCards();   // the green tick on the Vodka card follows the build at once
         }
     }
 
+    /// <summary>
+    /// The "Before you launch" tips. Returns true to start the game. "Don't show this again" turns the
+    /// tips off for later launches; the switch in Settings turns them back on.
+    /// </summary>
     private bool ConfirmBeforeLaunch()
     {
         if (!_config.ShowPreLaunchTips || _argGameStarted) return true;
@@ -2882,7 +3167,7 @@ public partial class MainWindow : Window
         {
             _config.ShowPreLaunchTips = false;
             _configService.Save(_config);
-            ShowPreLaunchTipsToggle.IsChecked = false;
+            ShowPreLaunchTipsToggle.IsChecked = false;   // its handler saves the same value again
             ApplyShowPreLaunchTips();
         }
         return start;
@@ -2892,18 +3177,20 @@ public partial class MainWindow : Window
 
     private async Task LaunchSelectedAsync()
     {
+        // The button is "Stop Game" from the first moment of the launch.
         if (_launchCts != null)
         {
             StopGame();
             return;
         }
-        if (_vodkaMoving) return;
+        if (_vodkaMoving) return;   // Vodka's saves and cache are between two folders (location bar)
 
         if (Selected is not { } profile) return;
-        if (profile.IsPageRunner) { PageRunnerPrimary(profile); return; }
+        if (!profile.IsPageRunner && BlockedByRunningGame()) return;
+        if (profile.IsPageRunner) { PageRunnerPrimary(profile); return; }   // Install or start, by its own handlers
         FlushLaunchOptionsSave();
 
-        if (profile.IsCustom && !RunnerService.UsesRelease(profile))
+        if (profile.IsCustom && !RunnerService.UsesRelease(profile))   // a runner that runs its release does not use the source folder
         {
             var problem = await RunnerService.CustomSourceProblemAsync(profile);
             if (Selected != profile || _launchCts != null || Progress.IsIndeterminate) return;
@@ -2913,12 +3200,14 @@ public partial class MainWindow : Window
         {
             if (RunnerService.IsChannelRunner(profile) && !RunnerService.HasSource(profile))
             {
+                // Nothing downloaded yet: open the menu the first step is in, rather than only naming it.
                 Log($"{profile.Name} is not installed yet. Pick 'Install Stable' in the 'Install Source' menu, then click 'Build'.");
                 VodkaSourceMenu.IsOpen = true;
                 return;
             }
             if (CustomHasReleases(profile))
             {
+                // The repository publishes ready-made builds: offer those first.
                 Log(_config.ReviewBeforeBuild
                     ? "Click 'Install Release' first (a ready-made build from GitHub), or 'Update Source', then 'Build'."
                     : "Click 'Install Release' first (a ready-made build from GitHub), or 'Install / Update' to build it.");
@@ -2938,15 +3227,17 @@ public partial class MainWindow : Window
 
         var exe = Path.GetFullPath(_config.GameExe);
 
+        // Vodka cannot start without the Direct3D 12 runtime next to vodka.exe: get it first (#625, #647).
         if (IsVodka(profile) && !await EnsureVodkaD3D12Async(profile)) return;
 
+        // Tell the player what changed before the game starts; Cancel keeps the game from starting.
         if (!ConfirmBeforeLaunch()) return;
+        if (!BeginSharedPlay(profile.Id, PlayTimeBuildName(profile))) return;
 
         var cts = new CancellationTokenSource();
         HideRunProblem();
         _launchCts = cts;
         _launchProfile = profile;
-        DiscordRpcService.GameStarted();
         PlayTimeStart(profile.Id, PlayTimeBuildName(profile));
         SetLaunchUi(true);
 
@@ -2975,7 +3266,7 @@ public partial class MainWindow : Window
                 onExited: () =>
                 {
                     try { Dispatcher.Invoke(() => EndLaunch(cts)); }
-                    catch {   }
+                    catch { /* the window is closing */ }
                 },
                 ct: cts.Token,
                 options: options,
@@ -2985,13 +3276,15 @@ public partial class MainWindow : Window
                 useRecommended: _config.UseRecommended,
                 onProblem: problem => ShowRunProblem(problem, Log));
 
+            // Stop was clicked just as the game process was being started: close it right away.
             if (!ReferenceEquals(_launchCts, cts))
             {
-                try { process.Kill(entireProcessTree: true); } catch {   }
+                try { process.Kill(entireProcessTree: true); } catch { /* already exited */ }
                 return;
             }
 
             _runningProcess = process;
+            // The log's input box writes to the game's input.
             SetLogInputSender(text =>
             {
                 try
@@ -3002,12 +3295,13 @@ public partial class MainWindow : Window
                         process.StandardInput.Flush();
                     }
                 }
-                catch {   }
+                catch { /* the game has exited */ }
             });
             Log("Started.");
         }
         catch (OperationCanceledException)
         {
+            // Stop Game: StopGame() has already cleaned up and logged.
             EndLaunch(cts);
         }
         catch (Exception ex)

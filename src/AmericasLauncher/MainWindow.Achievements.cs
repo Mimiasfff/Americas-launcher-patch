@@ -8,6 +8,11 @@ using AmericasLauncher.Services;
 
 namespace AmericasLauncher;
 
+/// <summary>
+/// Auto Mod Installer (Mods page): SumoNoir Achievements (Sumo1433/SumoNoir-Achievements). The release's
+/// Achievements.dll goes into the mods folder of each chosen runner, the same way as World Smith Trainer VI.
+/// The author lists larp, Vodka, MiniXS and larp-amd; the runners here are the ones the launcher knows of those.
+/// </summary>
 public partial class MainWindow
 {
     private const string AchievementsApi = "https://api.github.com/repos/Sumo1433/SumoNoir-Achievements/releases/latest";
@@ -20,7 +25,7 @@ public partial class MainWindow
     private const string AchKeyAmd = "AMD";
     private const string AchKeyMiniXs = "MiniXS";
 
-    private string? _achLatestTag;
+    private string? _achLatestTag;   // null until "Check for updates" (or Install) has read the release
     private string? _achLatestUrl;
     private bool _achBusy;
 
@@ -66,6 +71,7 @@ public partial class MainWindow
             : $"Up to date ({_achLatestTag}).";
     }
 
+    /// <summary>Reads the tag and the Achievements.dll download URL of one release. The URL is empty when the release has no dll.</summary>
     private static (string Tag, string Url) AchievementsReadRelease(System.Text.Json.JsonElement release)
     {
         var tag = JsonText(release, "tag_name");
@@ -80,6 +86,7 @@ public partial class MainWindow
         return (tag, "");
     }
 
+    /// <summary>Reads the newest release. Returns false (with a message) when it cannot.</summary>
     private async Task<bool> AchievementsFetchLatestAsync()
     {
         try
@@ -102,6 +109,7 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Reads up to 30 releases that have an Achievements.dll, newest first.</summary>
     private static async Task<List<(string Tag, string Url)>> AchievementsFetchReleasesAsync()
     {
         var list = new List<(string Tag, string Url)>();
@@ -130,6 +138,7 @@ public partial class MainWindow
     private void AchievementsGitHub_Click(object sender, RoutedEventArgs e) =>
         AmericasLauncher.Services.ExternalLink.Open(AchievementsPage);
 
+    /// <summary>Deletes only Achievements.dll from the runners it is installed for.</summary>
     private void AchievementsDelete_Click(object sender, RoutedEventArgs e)
     {
         if (_achBusy) return;
@@ -155,6 +164,7 @@ public partial class MainWindow
             LocBox.Show("Could not delete everything: " + string.Join("; ", errors), "SumoNoir Achievements", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 
+    /// <summary>Asks which runner(s) to install into. Installed runners start checked. Null when cancelled.</summary>
     private List<string>? AchievementsAskRunners(List<string> preselected)
     {
         CheckBox RunnerBox(string label, string key) => new()
@@ -208,6 +218,7 @@ public partial class MainWindow
         AchievementsInstallMenu.IsOpen = true;
     }
 
+    /// <summary>Install: downloads the newest Achievements.dll.</summary>
     private async void AchievementsInstallLatest_Click(object sender, RoutedEventArgs e)
     {
         AchievementsInstallMenu.IsOpen = false;
@@ -224,6 +235,7 @@ public partial class MainWindow
         await AchievementsInstallAsync(_achLatestTag!, _achLatestUrl!);
     }
 
+    /// <summary>Install old: the user picks an earlier release, then the runners, then that release's dll is downloaded.</summary>
     private async void AchievementsInstallOld_Click(object sender, RoutedEventArgs e)
     {
         AchievementsInstallMenu.IsOpen = false;
@@ -254,6 +266,7 @@ public partial class MainWindow
         await AchievementsInstallAsync(tag, url);
     }
 
+    /// <summary>Lists the releases, one button each. Returns the picked release, or nulls when closed.</summary>
     private (string? Tag, string? Url) AchievementsPickRelease(List<(string Tag, string Url)> releases)
     {
         var win = NewDialog("Install an older SumoNoir Achievements", 520, 560);
@@ -288,6 +301,7 @@ public partial class MainWindow
         return (pickedTag, pickedUrl);
     }
 
+    /// <summary>Asks the runners, then downloads one release's Achievements.dll and copies it into each chosen runner.</summary>
     private async Task AchievementsInstallAsync(string tag, string url)
     {
         var chosen = AchievementsAskRunners(AchievementsInstalledRunners());

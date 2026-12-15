@@ -5,6 +5,14 @@ using DiscordRPC;
 using DiscordRPC.IO;
 using DiscordRPC.Logging;
 
+ModChecks.Run();
+if (args is ["--live-mods"])
+{
+    var mods = await ModCatalog.LoadAsync(default);
+    Console.WriteLine($"Loaded {mods.Count} Portwatch mods across {mods.Select(m => m.Category).Distinct().Count()} categories.");
+    foreach (var mod in mods) Console.WriteLine($"{mod.Id} {mod.Name} {mod.Version} {mod.Repo}");
+    return;
+}
 SaveChecks.Run();
 RunnerChecks.Run();
 PictureChecks.Run();

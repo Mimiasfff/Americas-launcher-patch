@@ -7,6 +7,7 @@ namespace AmericasLauncher.Services;
 
 internal static partial class LogExport
 {
+    // Imported reports and runner output may contain other Windows profiles too.
     [GeneratedRegex(@"[a-z]:[\\/]+Users[\\/]+[^\\/\r\n""<>]+([\\/]+|$|[""<>])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline | RegexOptions.NonBacktracking)]
     private static partial Regex OtherProfiles();

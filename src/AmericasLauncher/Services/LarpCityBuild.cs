@@ -6,6 +6,8 @@ namespace AmericasLauncher.Services;
 
 internal static class LarpCityBuild
 {
+    // The same release tag is used for all platforms. Read the installed build,
+    // never the selected download or a GPU detected on a multi-adapter system.
     internal static string? InstalledPlatform(string folder)
     {
         try

@@ -5,12 +5,14 @@ using System.Text;
 
 namespace AmericasLauncher.Services;
 
+/// <summary>Read only the local progress written by LarpCity, one achievements.txt per title.</summary>
 internal static class LarpAchievements
 {
     internal sealed record Entry(uint Id, int Percent);
     internal sealed record Title(string Id, IReadOnlyList<Entry> Entries, bool Incomplete);
     internal sealed record Library(IReadOnlyList<Title> Titles, bool Incomplete);
 
+    // A full 1,024-entry file written by the runner takes less than 16 KiB.
     private const int MaxBytes = 64 * 1024, MaxIds = 1024, MaxTitles = 64, MaxDirectories = 256;
 
     internal static Library Read(string data, CancellationToken token = default)
@@ -43,6 +45,7 @@ internal static class LarpAchievements
                 }
                 catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
                 {
+                    // A title may have settings but no recorded progress.
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
                 {
@@ -60,6 +63,7 @@ internal static class LarpAchievements
 
     private static bool SafeDirectory(DirectoryInfo folder)
     {
+        // Check from the top down so an ancestor link cannot redirect the scan.
         var path = new Stack<string>();
         for (var part = folder; part != null; part = part.Parent) path.Push(part.FullName);
         return path.All(p => (File.GetAttributes(p) & (FileAttributes.ReparsePoint | FileAttributes.Directory))
@@ -74,6 +78,7 @@ internal static class LarpAchievements
         var length = input.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
         if (length > MaxBytes) return new(title, [], true);
 
+        // Follow LarpCity's parse_file and raise in crates/larp-hle/src/achievements.rs.
         using var lines = new StringReader(new UTF8Encoding(false, true).GetString(bytes, 0, length).TrimStart('\uFEFF'));
         var progress = new SortedDictionary<uint, int>();
         var incomplete = false;
